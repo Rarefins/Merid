@@ -1,0 +1,1007 @@
+"""Build one dense, asset-backed aerial earthquake scene and render RGB.
+
+The reference photograph is used only for composition targets.  It is never
+loaded by Blender, projected, composited, or used as a texture.
+"""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import random
+import sys
+
+import bpy
+from bpy_extras import node_shader_utils
+from mathutils import Vector
+
+
+SEED = 260811
+random.seed(SEED)
+
+PROJECT_ROOT = Path("/root/autodl-tmp/thermal_sim")
+ASSET_ROOT = PROJECT_ROOT / "assets" / "cc0"
+
+
+def parse_args():
+    argv = sys.argv
+    argv = argv[argv.index("--") + 1 :] if "--" in argv else []
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--output",
+        default=str(PROJECT_ROOT / "output_photoreal_preview" / "earthquake_rgb.png"),
+    )
+    parser.add_argument("--resolution-x", type=int, default=1001)
+    parser.add_argument("--resolution-y", type=int, default=600)
+    parser.add_argument("--samples", type=int, default=192)
+    parser.add_argument("--engine", choices=("CYCLES", "EEVEE"), default="CYCLES")
+    parser.add_argument("--save-blend", action="store_true")
+    return parser.parse_args(argv)
+
+
+def clear_scene():
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    for datablocks in (
+        bpy.data.meshes,
+        bpy.data.curves,
+        bpy.data.materials,
+        bpy.data.cameras,
+        bpy.data.lights,
+        bpy.data.images,
+    ):
+        for datablock in list(datablocks):
+            if datablock.users == 0:
+                datablocks.remove(datablock)
+
+
+def collection(name):
+    value = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(value)
+    return value
+
+
+def move_to_collection(obj, target):
+    for current in list(obj.users_collection):
+        current.objects.unlink(obj)
+    target.objects.link(obj)
+
+
+def find_map(asset_id, map_name):
+    directory = ASSET_ROOT / asset_id
+    matches = sorted(directory.glob("{}_{}.*".format(asset_id, map_name)))
+    return matches[0] if matches else None
+
+
+def image_node(nodes, path, non_color=False):
+    node = nodes.new("ShaderNodeTexImage")
+    node.image = bpy.data.images.load(str(path), check_existing=True)
+    if non_color:
+        try:
+            node.image.colorspace_settings.name = "Non-Color"
+        except TypeError:
+            node.image.colorspace_settings.name = "Linear"
+    node.projection = "BOX"
+    node.projection_blend = 0.22
+    return node
+
+
+def pbr_material(name, asset_id, scale=4.0, generated=True, tint=None):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    nodes.clear()
+
+    out = nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = 0.88
+    bsdf.inputs["Specular"].default_value = 0.28
+    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    coord = nodes.new("ShaderNodeTexCoord")
+    mapping = nodes.new("ShaderNodeMapping")
+    mapping.inputs["Scale"].default_value = (scale, scale, scale)
+    source = coord.outputs["Generated"] if generated else coord.outputs["UV"]
+    links.new(source, mapping.inputs["Vector"])
+
+    diffuse_path = find_map(asset_id, "diffuse")
+    if diffuse_path:
+        diffuse = image_node(nodes, diffuse_path)
+        links.new(mapping.outputs["Vector"], diffuse.inputs["Vector"])
+
+        noise = nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = 5.5
+        noise.inputs["Detail"].default_value = 4.0
+        noise.inputs["Roughness"].default_value = 0.72
+        links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
+
+        ramp = nodes.new("ShaderNodeValToRGB")
+        ramp.color_ramp.elements[0].color = (0.42, 0.40, 0.37, 1.0)
+        ramp.color_ramp.elements[1].color = (0.95, 0.91, 0.84, 1.0)
+        links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+
+        mix = nodes.new("ShaderNodeMixRGB")
+        mix.blend_type = "MULTIPLY"
+        mix.inputs[0].default_value = 0.24
+        links.new(diffuse.outputs["Color"], mix.inputs[1])
+        links.new(ramp.outputs["Color"], mix.inputs[2])
+        color_output = mix.outputs["Color"]
+
+        if tint:
+            tint_mix = nodes.new("ShaderNodeMixRGB")
+            tint_mix.blend_type = "MULTIPLY"
+            tint_mix.inputs[0].default_value = tint[3]
+            tint_mix.inputs[2].default_value = (tint[0], tint[1], tint[2], 1.0)
+            links.new(color_output, tint_mix.inputs[1])
+            color_output = tint_mix.outputs["Color"]
+        links.new(color_output, bsdf.inputs["Base Color"])
+    else:
+        bsdf.inputs["Base Color"].default_value = tint[:3] + (1.0,) if tint else (0.32, 0.30, 0.27, 1.0)
+
+    rough_path = find_map(asset_id, "rough")
+    if rough_path:
+        rough = image_node(nodes, rough_path, non_color=True)
+        links.new(mapping.outputs["Vector"], rough.inputs["Vector"])
+        links.new(rough.outputs["Color"], bsdf.inputs["Roughness"])
+
+    normal_path = find_map(asset_id, "nor_gl")
+    disp_path = find_map(asset_id, "disp")
+    normal_output = None
+    if normal_path:
+        normal_tex = image_node(nodes, normal_path, non_color=True)
+        normal_tex.projection_blend = 0.35
+        links.new(mapping.outputs["Vector"], normal_tex.inputs["Vector"])
+        normal = nodes.new("ShaderNodeNormalMap")
+        normal.inputs["Strength"].default_value = 0.72
+        links.new(normal_tex.outputs["Color"], normal.inputs["Color"])
+        normal_output = normal.outputs["Normal"]
+
+    if disp_path:
+        disp = image_node(nodes, disp_path, non_color=True)
+        links.new(mapping.outputs["Vector"], disp.inputs["Vector"])
+        bump = nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.32
+        bump.inputs["Distance"].default_value = 0.18
+        links.new(disp.outputs["Color"], bump.inputs["Height"])
+        if normal_output:
+            links.new(normal_output, bump.inputs["Normal"])
+        normal_output = bump.outputs["Normal"]
+    if normal_output:
+        links.new(normal_output, bsdf.inputs["Normal"])
+    return mat
+
+
+def procedural_material(name, base, roughness=0.8, metallic=0.0, noise_scale=5.0, bump=0.15):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = base
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    bsdf.inputs["Specular"].default_value = 0.25
+    noise = nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = noise_scale
+    noise.inputs["Detail"].default_value = 5.0
+    noise.inputs["Roughness"].default_value = 0.75
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].color = tuple(max(0.0, c * 0.55) for c in base[:3]) + (1.0,)
+    ramp.color_ramp.elements[1].color = tuple(min(1.0, c * 1.18 + 0.03) for c in base[:3]) + (1.0,)
+    links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+    links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    if bump:
+        bump_node = nodes.new("ShaderNodeBump")
+        bump_node.inputs["Strength"].default_value = bump
+        bump_node.inputs["Distance"].default_value = 0.12
+        links.new(noise.outputs["Fac"], bump_node.inputs["Height"])
+        links.new(bump_node.outputs["Normal"], bsdf.inputs["Normal"])
+    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
+def set_active(obj):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def add_bevel(obj, width=0.035, segments=2):
+    if obj.type == "MESH":
+        obj.data.use_auto_smooth = True
+    bevel = obj.modifiers.new("broken_edge_bevel", "BEVEL")
+    bevel.width = width
+    bevel.segments = segments
+    bevel.affect = "EDGES"
+    normal = obj.modifiers.new("weighted_normals", "WEIGHTED_NORMAL")
+    normal.keep_sharp = True
+
+
+def create_box(name, location, dimensions, material, rotation=(0.0, 0.0, 0.0), bevel=0.025, target=None):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=location, rotation=rotation)
+    obj = bpy.context.object
+    obj.name = name
+    obj.dimensions = dimensions
+    set_active(obj)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    obj.data.materials.append(material)
+    if bevel:
+        add_bevel(obj, bevel, 2)
+    if target:
+        move_to_collection(obj, target)
+    return obj
+
+
+def jagged_rectangle(width, depth, edge_points=5, jitter=0.28):
+    points = []
+    for index in range(edge_points):
+        t = index / float(edge_points)
+        points.append((-width / 2 + width * t, -depth / 2 + random.uniform(-jitter, jitter)))
+    for index in range(edge_points):
+        t = index / float(edge_points)
+        points.append((width / 2 + random.uniform(-jitter, jitter), -depth / 2 + depth * t))
+    for index in range(edge_points):
+        t = index / float(edge_points)
+        points.append((width / 2 - width * t, depth / 2 + random.uniform(-jitter, jitter)))
+    for index in range(edge_points):
+        t = index / float(edge_points)
+        points.append((-width / 2 + random.uniform(-jitter, jitter), depth / 2 - depth * t))
+    return points
+
+
+def create_slab(name, location, width, depth, thickness, rotation, top_material, edge_material, target):
+    outline = jagged_rectangle(width, depth, random.randint(4, 7), min(width, depth) * 0.055)
+    count = len(outline)
+    vertices = [(x, y, -thickness / 2) for x, y in outline]
+    vertices.extend((x, y, thickness / 2) for x, y in outline)
+    faces = [tuple(reversed(range(count))), tuple(range(count, 2 * count))]
+    faces.extend((i, (i + 1) % count, (i + 1) % count + count, i + count) for i in range(count))
+    mesh = bpy.data.meshes.new(name + "_mesh")
+    mesh.from_pydata(vertices, [], faces)
+    mesh.materials.append(top_material)
+    mesh.materials.append(edge_material)
+    for index, polygon in enumerate(mesh.polygons):
+        polygon.material_index = 0 if index < 2 else 1
+    obj = bpy.data.objects.new(name, mesh)
+    target.objects.link(obj)
+    obj.location = location
+    obj.rotation_euler = rotation
+    add_bevel(obj, min(0.065, thickness * 0.14), 2)
+    return obj
+
+
+def create_broken_wall(name, location, length, height, thickness, rotation_z, material, edge_material, target):
+    segments = 8
+    x_values = [-length / 2 + length * i / segments for i in range(segments + 1)]
+    top = []
+    for i, x_value in enumerate(x_values):
+        edge_falloff = min(1.0, i / 2.0, (segments - i) / 2.0)
+        top.append((x_value, height * (0.52 + 0.46 * edge_falloff) + random.uniform(-0.35, 0.28)))
+    outline = [(-length / 2, 0.0), (length / 2, 0.0)] + list(reversed(top))
+    count = len(outline)
+    vertices = [(x, -thickness / 2, z) for x, z in outline]
+    vertices.extend((x, thickness / 2, z) for x, z in outline)
+    faces = [tuple(reversed(range(count))), tuple(range(count, 2 * count))]
+    faces.extend((i, (i + 1) % count, (i + 1) % count + count, i + count) for i in range(count))
+    mesh = bpy.data.meshes.new(name + "_mesh")
+    mesh.from_pydata(vertices, [], faces)
+    mesh.materials.append(material)
+    mesh.materials.append(edge_material)
+    for index, polygon in enumerate(mesh.polygons):
+        polygon.material_index = 0 if index < 2 else 1
+    obj = bpy.data.objects.new(name, mesh)
+    target.objects.link(obj)
+    obj.location = location
+    obj.rotation_euler[2] = rotation_z
+    add_bevel(obj, 0.035, 2)
+    return obj
+
+
+def cylinder_between(name, start, end, radius, material, vertices=10, target=None):
+    start = Vector(start)
+    end = Vector(end)
+    delta = end - start
+    midpoint = (start + end) * 0.5
+    bpy.ops.mesh.primitive_cylinder_add(vertices=vertices, radius=radius, depth=delta.length, location=midpoint)
+    obj = bpy.context.object
+    obj.name = name
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = delta.to_track_quat("Z", "Y")
+    obj.data.materials.append(material)
+    add_bevel(obj, min(radius * 0.22, 0.012), 1)
+    if target:
+        move_to_collection(obj, target)
+    return obj
+
+
+def bent_wire(name, points, radius, material, target):
+    curve = bpy.data.curves.new(name + "_curve", "CURVE")
+    curve.dimensions = "3D"
+    curve.resolution_u = 1
+    curve.bevel_depth = radius
+    curve.bevel_resolution = 1
+    spline = curve.splines.new("POLY")
+    spline.points.add(len(points) - 1)
+    for point, coordinate in zip(spline.points, points):
+        point.co = tuple(coordinate) + (1.0,)
+    obj = bpy.data.objects.new(name, curve)
+    target.objects.link(obj)
+    obj.data.materials.append(material)
+    return obj
+
+
+def import_fbx_prototype(asset_id, material, prototype_collection):
+    candidates = sorted((ASSET_ROOT / asset_id).glob("{}_model.fbx".format(asset_id)))
+    if not candidates:
+        print("Missing FBX for {}".format(asset_id))
+        return None
+    wrapper = node_shader_utils.ShaderImageTextureWrapper
+    if not getattr(wrapper, "_linear_fallback_installed", False):
+        original_init = wrapper.__init__
+
+        def compatible_init(self, *args, **kwargs):
+            args = list(args)
+            if len(args) >= 6 and args[5] == "Non-Color":
+                args[5] = "Linear"
+            if kwargs.get("colorspace_name") == "Non-Color":
+                kwargs["colorspace_name"] = "Linear"
+            original_init(self, *args, **kwargs)
+
+        wrapper.__init__ = compatible_init
+        wrapper._linear_fallback_installed = True
+
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=str(candidates[0]), use_custom_normals=True)
+    imported = [obj for obj in bpy.data.objects if obj not in before]
+    meshes = [obj for obj in imported if obj.type == "MESH"]
+    for extra in imported:
+        if extra.type != "MESH":
+            bpy.data.objects.remove(extra, do_unlink=True)
+    if not meshes:
+        return None
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in meshes:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    if len(meshes) > 1:
+        bpy.ops.object.join()
+    obj = bpy.context.view_layer.objects.active
+    obj.name = "prototype_{}".format(asset_id)
+    obj.data.materials.clear()
+    obj.data.materials.append(material)
+    bpy.context.view_layer.update()
+    maximum = max(obj.dimensions)
+    if maximum > 0:
+        obj.scale = tuple(component / maximum for component in obj.scale)
+    set_active(obj)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    for polygon in obj.data.polygons:
+        polygon.use_smooth = True
+    obj.location = (0.0, 0.0, -200.0)
+    obj.hide_render = True
+    move_to_collection(obj, prototype_collection)
+    return obj
+
+
+def material_variant(prototype, name, material, prototype_collection):
+    if prototype is None:
+        return None
+    variant = prototype.copy()
+    variant.data = prototype.data.copy()
+    variant.name = name
+    variant.data.materials.clear()
+    variant.data.materials.append(material)
+    variant.hide_render = True
+    prototype_collection.objects.link(variant)
+    return variant
+
+
+def instance(prototype, name, location, scale, rotation, target):
+    if prototype is None:
+        return None
+    obj = prototype.copy()
+    obj.data = prototype.data
+    obj.name = name
+    obj.location = location
+    obj.scale = scale
+    obj.rotation_euler = rotation
+    obj.hide_render = False
+    target.objects.link(obj)
+    return obj
+
+
+def make_brick_prototype(name, material, prototype_collection, dimensions=(0.24, 0.115, 0.072)):
+    obj = create_box(name, (0.0, 0.0, -200.0), dimensions, material, bevel=0.012)
+    move_to_collection(obj, prototype_collection)
+    obj.hide_render = True
+    return obj
+
+
+def mound_height(x, y):
+    mounds = (
+        (-18.0, 3.0, 15.0, 2.5),
+        (13.0, 5.0, 14.0, 2.8),
+        (-8.0, -10.0, 13.0, 2.1),
+        (22.0, -10.0, 12.0, 2.0),
+        (-28.0, -7.0, 10.0, 1.8),
+    )
+    value = 0.05
+    for cx, cy, radius, height in mounds:
+        distance2 = (x - cx) ** 2 + (y - cy) ** 2
+        value += height * math.exp(-distance2 / (radius * radius * 0.55))
+    return min(value, 3.3)
+
+
+def build_ground(material, target):
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=180, y_subdivisions=110, size=2.0, location=(0.0, 0.0, -0.32))
+    ground = bpy.context.object
+    ground.name = "continuous_dusty_debris_ground"
+    ground.scale = (42.0, 28.0, 1.0)
+    set_active(ground)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    ground.data.materials.append(material)
+    texture = bpy.data.textures.new("ground_micro_relief", "CLOUDS")
+    texture.noise_scale = 0.62
+    texture.noise_depth = 2
+    displacement = ground.modifiers.new("uneven_earthquake_ground", "DISPLACE")
+    displacement.texture = texture
+    displacement.strength = 0.44
+    displacement.mid_level = 0.51
+    move_to_collection(ground, target)
+    return ground
+
+
+def build_surviving_platform(materials, structure, detail):
+    concrete, raw, brick, dark = materials
+    for index, (x, width, depth, z, tilt) in enumerate(
+        [(-23.0, 18.0, 12.0, 4.6, -0.025), (-5.0, 18.5, 12.8, 4.45, 0.018), (14.0, 20.0, 12.2, 4.72, -0.018), (29.0, 11.0, 11.5, 4.35, 0.035)]
+    ):
+        create_slab(
+            "surviving_roof_{:02d}".format(index),
+            (x, 17.5 + random.uniform(-0.35, 0.35), z),
+            width,
+            depth,
+            0.48,
+            (tilt, random.uniform(-0.025, 0.025), random.uniform(-0.035, 0.035)),
+            concrete,
+            raw,
+            structure,
+        )
+    for x in range(-31, 33, 7):
+        create_box(
+            "damaged_column",
+            (x + random.uniform(-0.3, 0.3), 13.5 + random.uniform(-0.6, 0.5), 2.0),
+            (0.55, 0.62, random.uniform(3.0, 4.5)),
+            raw,
+            rotation=(random.uniform(-0.08, 0.08), random.uniform(-0.08, 0.08), random.uniform(-0.1, 0.1)),
+            bevel=0.04,
+            target=structure,
+        )
+    create_broken_wall("top_broken_brick_wall", (-10.0, 21.5, 4.9), 21.0, 4.0, 0.32, 0.03, brick, raw, structure)
+    create_broken_wall("top_broken_plaster_wall", (17.0, 21.1, 4.8), 25.0, 3.5, 0.30, -0.04, concrete, raw, structure)
+    for _ in range(18):
+        x = random.uniform(-33.0, 32.0)
+        y = random.uniform(11.0, 13.5)
+        z = random.uniform(1.3, 4.0)
+        cylinder_between(
+            "exposed_roof_rebar",
+            (x, y, z),
+            (x + random.uniform(-0.8, 0.8), y - random.uniform(0.5, 1.8), z + random.uniform(-0.5, 0.5)),
+            0.025,
+            dark,
+            8,
+            detail,
+        )
+
+
+def build_collapsed_clusters(concrete, raw, dark, structure, detail):
+    specs = (
+        (-20.0, 3.0, -0.28, 20.0, 13.5, 3),
+        (13.0, 4.5, 0.24, 19.0, 14.0, 3),
+        (-8.0, -10.0, 0.12, 22.0, 13.0, 2),
+        (22.0, -10.0, -0.36, 18.0, 12.0, 2),
+        (-30.0, -8.0, 0.42, 13.0, 15.0, 2),
+    )
+    for cluster_index, (cx, cy, heading, width, depth, layers) in enumerate(specs):
+        for layer in range(layers):
+            columns = 3
+            rows = 2
+            for row in range(rows):
+                for column in range(columns):
+                    local_x = (column - 1) * width * 0.29 + random.uniform(-0.8, 0.8)
+                    local_y = (row - 0.5) * depth * 0.38 + random.uniform(-0.7, 0.7)
+                    world_x = cx + math.cos(heading) * local_x - math.sin(heading) * local_y
+                    world_y = cy + math.sin(heading) * local_x + math.cos(heading) * local_y
+                    z = 0.55 + layer * 0.62 + random.uniform(-0.18, 0.28)
+                    slab = create_slab(
+                        "collapsed_{:02d}_{:02d}_{:02d}".format(cluster_index, layer, row * columns + column),
+                        (world_x, world_y, z),
+                        width * random.uniform(0.27, 0.38),
+                        depth * random.uniform(0.35, 0.52),
+                        random.uniform(0.24, 0.48),
+                        (
+                            random.uniform(-0.16, 0.16),
+                            random.uniform(-0.16, 0.16),
+                            heading + random.uniform(-0.17, 0.17),
+                        ),
+                        concrete,
+                        raw,
+                        structure,
+                    )
+                    if random.random() < 0.46:
+                        for _ in range(random.randint(2, 5)):
+                            angle = slab.rotation_euler[2] + random.uniform(-0.4, 0.4)
+                            start = (
+                                world_x + random.uniform(-2.0, 2.0),
+                                world_y + random.uniform(-1.5, 1.5),
+                                z + random.uniform(0.0, 0.35),
+                            )
+                            length = random.uniform(1.2, 3.8)
+                            end = (
+                                start[0] + math.cos(angle) * length,
+                                start[1] + math.sin(angle) * length,
+                                start[2] + random.uniform(-0.35, 0.8),
+                            )
+                            cylinder_between("fracture_rebar", start, end, 0.018, dark, 8, detail)
+            create_box(
+                "deep_collapse_void",
+                (cx + random.uniform(-2.0, 2.0), cy + random.uniform(-1.5, 1.5), 0.45 + layer * 0.5),
+                (random.uniform(3.0, 6.5), random.uniform(1.2, 2.8), 0.22),
+                dark,
+                rotation=(0.0, 0.0, heading + random.uniform(-0.2, 0.2)),
+                bevel=0.02,
+                target=detail,
+            )
+
+
+def scatter_debris(prototypes, brick_prototypes, debris_collection):
+    rock_choices = [value for value in prototypes if value]
+    for index in range(930):
+        x = random.uniform(-39.0, 39.0)
+        y = random.uniform(-22.5, 22.5)
+        if y > 12.0 and random.random() < 0.65:
+            continue
+        height = mound_height(x, y)
+        value = random.random()
+        if value < 0.68:
+            size = random.uniform(0.10, 0.38)
+        elif value < 0.94:
+            size = random.uniform(0.38, 0.95)
+        else:
+            size = random.uniform(0.95, 2.25)
+        proto = random.choice(rock_choices)
+        instance(
+            proto,
+            "scanned_rubble_{:04d}".format(index),
+            (x, y, height + size * random.uniform(0.05, 0.32)),
+            (size * random.uniform(0.65, 1.4), size * random.uniform(0.6, 1.6), size * random.uniform(0.45, 1.15)),
+            (random.random() * math.pi, random.random() * math.pi, random.random() * math.tau),
+            debris_collection,
+        )
+
+    for index in range(620):
+        cluster = random.choice(((-18.0, 2.0, 14.0), (12.0, 4.0, 13.0), (-5.0, -10.0, 15.0), (24.0, -10.0, 12.0)))
+        angle = random.random() * math.tau
+        radius = cluster[2] * math.sqrt(random.random())
+        x = cluster[0] + math.cos(angle) * radius
+        y = cluster[1] + math.sin(angle) * radius
+        z = mound_height(x, y) + random.uniform(0.02, 0.24)
+        proto = random.choice(brick_prototypes)
+        instance(
+            proto,
+            "loose_brick_{:04d}".format(index),
+            (x, y, z),
+            (random.uniform(0.78, 1.35), random.uniform(0.82, 1.28), random.uniform(0.8, 1.25)),
+            (random.uniform(-1.1, 1.1), random.uniform(-1.1, 1.1), random.random() * math.tau),
+            debris_collection,
+        )
+
+
+def build_secondary_debris(materials, structure, detail):
+    raw, wood, metal, pvc, brick, soot = materials
+    for index in range(58):
+        x = random.uniform(-36.0, 36.0)
+        y = random.uniform(-20.0, 14.0)
+        z = mound_height(x, y) + random.uniform(0.2, 1.2)
+        length = random.uniform(1.0, 4.8)
+        width = random.uniform(0.07, 0.24)
+        create_box(
+            "splintered_timber_{:03d}".format(index),
+            (x, y, z),
+            (length, width, random.uniform(0.07, 0.20)),
+            wood,
+            rotation=(random.uniform(-0.7, 0.7), random.uniform(-0.5, 0.5), random.random() * math.tau),
+            bevel=0.015,
+            target=detail,
+        )
+    for index in range(34):
+        x = random.uniform(-35.0, 35.0)
+        y = random.uniform(-19.0, 13.0)
+        z = mound_height(x, y) + random.uniform(0.1, 0.8)
+        angle = random.random() * math.tau
+        length = random.uniform(1.0, 5.0)
+        cylinder_between(
+            "broken_pipe_{:03d}".format(index),
+            (x, y, z),
+            (x + math.cos(angle) * length, y + math.sin(angle) * length, z + random.uniform(-0.4, 0.6)),
+            random.uniform(0.055, 0.16),
+            pvc if random.random() < 0.46 else metal,
+            14,
+            detail,
+        )
+    for index in range(42):
+        x = random.uniform(-34.0, 34.0)
+        y = random.uniform(-19.0, 12.0)
+        z = mound_height(x, y) + random.uniform(0.3, 1.4)
+        points = [(x, y, z)]
+        for step in range(random.randint(2, 5)):
+            points.append(
+                (
+                    x + (step + 1) * random.uniform(-0.6, 0.6),
+                    y + (step + 1) * random.uniform(-0.6, 0.6),
+                    z + random.uniform(-0.3, 0.45),
+                )
+            )
+        bent_wire("hanging_wire_{:03d}".format(index), points, random.uniform(0.008, 0.018), metal, detail)
+    for index in range(23):
+        x = random.uniform(-34.0, 34.0)
+        y = random.uniform(-18.0, 13.0)
+        z = mound_height(x, y) + 0.02
+        create_slab(
+            "brick_masonry_chunk_{:03d}".format(index),
+            (x, y, z),
+            random.uniform(0.8, 2.5),
+            random.uniform(0.5, 1.7),
+            random.uniform(0.12, 0.35),
+            (random.uniform(-0.5, 0.5), random.uniform(-0.5, 0.5), random.random() * math.tau),
+            brick,
+            raw,
+            structure,
+        )
+    for index in range(18):
+        x = random.uniform(-32.0, 32.0)
+        y = random.uniform(-17.0, 12.0)
+        create_slab(
+            "soot_dust_patch_{:03d}".format(index),
+            (x, y, mound_height(x, y) + 0.045),
+            random.uniform(1.0, 4.0),
+            random.uniform(0.6, 2.5),
+            0.025,
+            (0.0, 0.0, random.random() * math.tau),
+            soot,
+            soot,
+            detail,
+        )
+
+
+def create_rescuer(index, x, y, ground_z, heading, pose, materials, people):
+    orange, orange_dark, helmet, reflective, glove = materials
+    forward = Vector((math.sin(heading), math.cos(heading), 0.0))
+    right = Vector((math.cos(heading), -math.sin(heading), 0.0))
+    base = Vector((x, y, ground_z))
+    if pose == "standing":
+        hip = base + Vector((0.0, 0.0, 0.78))
+        shoulder = base + Vector((0.0, 0.0, 1.34))
+        head = base + Vector((0.0, 0.0, 1.65))
+    elif pose == "kneeling":
+        hip = base + forward * 0.12 + Vector((0.0, 0.0, 0.54))
+        shoulder = base + forward * 0.35 + Vector((0.0, 0.0, 1.02))
+        head = base + forward * 0.46 + Vector((0.0, 0.0, 1.28))
+    else:
+        hip = base + Vector((0.0, 0.0, 0.66))
+        shoulder = base + forward * 0.48 + Vector((0.0, 0.0, 0.97))
+        head = base + forward * 0.68 + Vector((0.0, 0.0, 1.14))
+
+    cylinder_between("rescue_torso_{:02d}".format(index), hip, shoulder, 0.19, orange, 14, people)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.145, location=head)
+    head_obj = bpy.context.object
+    head_obj.name = "rescue_helmet_{:02d}".format(index)
+    head_obj.scale = (1.06, 1.0, 0.82)
+    head_obj.data.materials.append(helmet)
+    move_to_collection(head_obj, people)
+
+    left_foot = base - forward * 0.11 + right * 0.13
+    right_foot = base - forward * 0.11 - right * 0.13
+    left_knee = base + forward * (0.08 if pose == "standing" else 0.30) + right * 0.13 + Vector((0.0, 0.0, 0.38))
+    right_knee = base + forward * (0.05 if pose == "standing" else -0.03) - right * 0.13 + Vector((0.0, 0.0, 0.38))
+    left_hip = hip + right * 0.10
+    right_hip = hip - right * 0.10
+    for suffix, p0, p1, p2 in (
+        ("l", left_foot, left_knee, left_hip),
+        ("r", right_foot, right_knee, right_hip),
+    ):
+        cylinder_between("rescue_lower_leg_{}_{}".format(index, suffix), p0, p1, 0.075, orange_dark, 10, people)
+        cylinder_between("rescue_upper_leg_{}_{}".format(index, suffix), p1, p2, 0.09, orange, 10, people)
+
+    left_shoulder = shoulder + right * 0.18
+    right_shoulder = shoulder - right * 0.18
+    reach = 0.52 if pose != "standing" else 0.36
+    left_hand = shoulder + forward * reach + right * 0.26 - Vector((0.0, 0.0, 0.22))
+    right_hand = shoulder + forward * reach - right * 0.26 - Vector((0.0, 0.0, 0.22))
+    for suffix, p0, p1 in (("l", left_shoulder, left_hand), ("r", right_shoulder, right_hand)):
+        elbow = (p0 + p1) * 0.5 + right * (0.10 if suffix == "l" else -0.10)
+        cylinder_between("rescue_upper_arm_{}_{}".format(index, suffix), p0, elbow, 0.065, orange, 10, people)
+        cylinder_between("rescue_forearm_{}_{}".format(index, suffix), elbow, p1, 0.055, orange_dark, 10, people)
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=10, ring_count=6, radius=0.065, location=p1)
+        hand = bpy.context.object
+        hand.name = "rescue_glove_{}_{}".format(index, suffix)
+        hand.data.materials.append(glove)
+        move_to_collection(hand, people)
+
+    vest = create_box(
+        "reflective_vest_{:02d}".format(index),
+        shoulder - Vector((0.0, 0.0, 0.15)),
+        (0.38, 0.24, 0.24),
+        reflective,
+        rotation=(0.0, 0.0, -heading),
+        bevel=0.025,
+        target=people,
+    )
+    return vest
+
+
+def build_rescue_group(materials, people, detail):
+    platform_z = 1.62
+    create_slab(
+        "central_access_slab",
+        (0.0, 0.8, platform_z - 0.22),
+        9.2,
+        6.2,
+        0.42,
+        (0.02, -0.025, -0.05),
+        materials["concrete"],
+        materials["raw"],
+        detail,
+    )
+    create_box("stretcher_bed", (0.1, 0.9, platform_z + 0.19), (1.9, 0.58, 0.09), materials["stretcher"], rotation=(0.0, 0.0, 0.18), bevel=0.025, target=people)
+    heading = 0.18
+    rail_forward = Vector((math.cos(heading), math.sin(heading), 0.0))
+    rail_side = Vector((-math.sin(heading), math.cos(heading), 0.0))
+    center = Vector((0.1, 0.9, platform_z + 0.23))
+    for side in (-1, 1):
+        start = center - rail_forward * 1.02 + rail_side * side * 0.34
+        end = center + rail_forward * 1.02 + rail_side * side * 0.34
+        cylinder_between("stretcher_rail", start, end, 0.025, materials["metal"], 10, people)
+    cylinder_between("injured_body", center - rail_forward * 0.55, center + rail_forward * 0.48, 0.16, materials["victim"], 14, people)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.13, location=center + rail_forward * 0.72 + Vector((0.0, 0.0, 0.06)))
+    victim_head = bpy.context.object
+    victim_head.name = "injured_person_head"
+    victim_head.data.materials.append(materials["skin"])
+    move_to_collection(victim_head, people)
+
+    rescue_specs = (
+        (-1.25, 1.85, -1.35, "kneeling"),
+        (1.30, 1.55, 1.58, "bending"),
+        (-1.15, 0.10, -0.35, "bending"),
+        (1.35, -0.10, 2.72, "kneeling"),
+        (-2.25, 2.75, 0.82, "standing"),
+        (2.45, 2.50, -0.75, "standing"),
+        (0.10, 3.05, math.pi, "standing"),
+    )
+    rescue_materials = (
+        materials["orange"],
+        materials["orange_dark"],
+        materials["helmet"],
+        materials["reflective"],
+        materials["glove"],
+    )
+    for index, (x, y, person_heading, pose) in enumerate(rescue_specs):
+        create_rescuer(index, x, y, platform_z + 0.02, person_heading, pose, rescue_materials, people)
+
+
+def setup_camera(scene):
+    bpy.ops.object.camera_add(location=(0.0, -22.0, 76.0))
+    camera = bpy.context.object
+    camera.name = "uav_oblique_nadir_camera"
+    camera.data.lens = 50.0
+    camera.data.sensor_width = 36.0
+    camera.data.dof.use_dof = False
+    target = Vector((0.0, 1.5, 1.2))
+    camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
+    scene.camera = camera
+    return camera
+
+
+def setup_lighting(scene):
+    world = scene.world or bpy.data.worlds.new("earthquake_daylight_world")
+    scene.world = world
+    world.use_nodes = True
+    nodes = world.node_tree.nodes
+    links = world.node_tree.links
+    nodes.clear()
+    background = nodes.new("ShaderNodeBackground")
+    background.inputs["Color"].default_value = (0.48, 0.53, 0.59, 1.0)
+    background.inputs["Strength"].default_value = 0.62
+    output = nodes.new("ShaderNodeOutputWorld")
+    links.new(background.outputs["Background"], output.inputs["Surface"])
+
+    bpy.ops.object.light_add(type="SUN", location=(-20.0, -30.0, 55.0))
+    sun = bpy.context.object
+    sun.name = "late_morning_hazy_sun"
+    sun.rotation_euler = (math.radians(24.0), math.radians(-18.0), math.radians(-32.0))
+    sun.data.energy = 3.25
+    sun.data.angle = math.radians(6.5)
+    sun.data.use_shadow = True
+    sun.data.use_contact_shadow = True
+
+
+def configure_render(scene, args):
+    if args.engine == "CYCLES":
+        scene.render.engine = "CYCLES"
+        preferences = bpy.context.preferences.addons["cycles"].preferences
+        preferences.compute_device_type = "CUDA"
+        preferences.get_devices()
+        cuda_devices = []
+        for device in preferences.devices:
+            device.use = device.type == "CUDA"
+            if device.use:
+                cuda_devices.append(device.name)
+        if not cuda_devices:
+            raise RuntimeError("No CUDA device available for Cycles")
+        print("Cycles CUDA devices: {}".format(cuda_devices))
+        scene.cycles.device = "GPU"
+        scene.cycles.samples = args.samples
+        scene.cycles.use_adaptive_sampling = True
+        scene.cycles.adaptive_threshold = 0.025
+        # Debian's Blender 3.0 build exposes no valid denoiser enum and returns
+        # a black Render Result when denoising is enabled.
+        scene.cycles.use_denoising = False
+        scene.cycles.max_bounces = 5
+        scene.cycles.diffuse_bounces = 2
+        scene.cycles.glossy_bounces = 2
+        scene.cycles.transmission_bounces = 2
+        scene.cycles.volume_bounces = 0
+        scene.cycles.use_caustics_reflective = False
+        scene.cycles.use_caustics_refractive = False
+    else:
+        scene.render.engine = "BLENDER_EEVEE"
+        scene.eevee.taa_render_samples = args.samples
+        scene.eevee.use_gtao = True
+        scene.eevee.gtao_distance = 3.5
+        scene.eevee.gtao_factor = 1.28
+        scene.eevee.use_soft_shadows = True
+        scene.eevee.shadow_cube_size = "4096"
+        scene.eevee.shadow_cascade_size = "4096"
+        scene.eevee.use_volumetric_shadows = True
+        scene.eevee.volumetric_tile_size = "4"
+        scene.eevee.volumetric_samples = 64
+    scene.render.resolution_x = args.resolution_x
+    scene.render.resolution_y = args.resolution_y
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.image_settings.color_depth = "8"
+    scene.render.film_transparent = False
+    scene.render.use_file_extension = True
+    scene.render.filepath = args.output
+    scene.render.resolution_percentage = 100
+    try:
+        scene.view_settings.view_transform = "Filmic"
+        scene.view_settings.look = "Medium High Contrast"
+    except TypeError:
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+    scene.view_settings.exposure = 0.2
+    scene.view_settings.gamma = 1.0
+    scene.camera.data.lens = 50.0
+
+
+def build_scene(args):
+    clear_scene()
+    scene = bpy.context.scene
+    scene.unit_settings.system = "METRIC"
+    scene.unit_settings.scale_length = 1.0
+
+    structure = collection("STRUCTURE")
+    debris = collection("DENSE_DEBRIS")
+    detail = collection("REBAR_PIPES_WOOD")
+    people = collection("RESCUE_TEAM")
+    prototypes_collection = collection("HIDDEN_PROTOTYPES")
+
+    materials = {
+        "ground": pbr_material("ground_concrete_debris", "concrete_debris", 7.5, True, (0.82, 0.76, 0.68, 0.26)),
+        "concrete": pbr_material("worn_structural_concrete", "concrete_floor_worn_001", 3.2, True, (0.86, 0.83, 0.77, 0.18)),
+        "raw": pbr_material("fresh_broken_concrete", "concrete_layers_02", 5.5, True, (0.78, 0.72, 0.64, 0.22)),
+        "brick": pbr_material("dusty_red_brick", "brick_wall_006", 5.0, True, (0.72, 0.54, 0.43, 0.24)),
+        "brick_gravel": pbr_material("loose_brick_gravel", "brick_gravel", 5.0, True),
+        "dark": procedural_material("deep_void", (0.018, 0.016, 0.014, 1.0), 1.0, noise_scale=9.0, bump=0.0),
+        "metal": procedural_material("rusted_rebar", (0.115, 0.055, 0.026, 1.0), 0.62, 0.55, 8.0, 0.22),
+        "wood": procedural_material("splintered_dirty_wood", (0.20, 0.105, 0.052, 1.0), 0.86, 0.0, 7.0, 0.24),
+        "pvc": procedural_material("dusty_pvc", (0.32, 0.35, 0.35, 1.0), 0.67, 0.0, 10.0, 0.08),
+        "soot": procedural_material("soot_and_wet_dust", (0.055, 0.045, 0.037, 1.0), 0.96, 0.0, 5.0, 0.1),
+        "orange": procedural_material("rescue_orange", (0.94, 0.165, 0.012, 1.0), 0.61, 0.0, 10.0, 0.05),
+        "orange_dark": procedural_material("rescue_orange_shadow", (0.56, 0.052, 0.006, 1.0), 0.70, 0.0, 8.0, 0.05),
+        "helmet": procedural_material("rescue_helmet", (0.98, 0.31, 0.015, 1.0), 0.36, 0.0, 14.0, 0.03),
+        "reflective": procedural_material("rescue_reflective", (0.78, 0.92, 0.16, 1.0), 0.42, 0.0, 12.0, 0.02),
+        "glove": procedural_material("work_gloves", (0.08, 0.095, 0.105, 1.0), 0.82, 0.0, 10.0, 0.05),
+        "stretcher": procedural_material("stretcher_fabric", (0.55, 0.045, 0.018, 1.0), 0.72, 0.0, 6.0, 0.05),
+        "victim": procedural_material("victim_dusty_clothes", (0.11, 0.13, 0.14, 1.0), 0.88, 0.0, 8.0, 0.08),
+        "skin": procedural_material("skin", (0.36, 0.19, 0.115, 1.0), 0.62, 0.0, 10.0, 0.03),
+    }
+
+    build_ground(materials["ground"], structure)
+    build_surviving_platform(
+        (materials["concrete"], materials["raw"], materials["brick"], materials["metal"]),
+        structure,
+        detail,
+    )
+    build_collapsed_clusters(materials["concrete"], materials["raw"], materials["dark"], structure, detail)
+
+    rock_mat = pbr_material("scanned_rock_original", "rock_09", 1.0, False, (0.78, 0.75, 0.69, 0.18))
+    stone_mat = pbr_material("scanned_stone_original", "stone_01", 1.0, False, (0.76, 0.72, 0.65, 0.22))
+    small_rock_mat = pbr_material("scanned_small_rocks", "sand_rocks_small_01", 1.0, False, (0.75, 0.68, 0.58, 0.24))
+    rock = import_fbx_prototype("rock_09", rock_mat, prototypes_collection)
+    stone = import_fbx_prototype("stone_01", stone_mat, prototypes_collection)
+    small_rock = import_fbx_prototype("sand_rocks_small_01", small_rock_mat, prototypes_collection)
+    concrete_rock = material_variant(rock, "prototype_scanned_concrete_chunk", materials["raw"], prototypes_collection)
+    brick_rock = material_variant(stone, "prototype_scanned_brick_chunk", materials["brick"], prototypes_collection)
+    scatter_debris(
+        [rock, stone, small_rock, concrete_rock, concrete_rock, brick_rock],
+        [
+            make_brick_prototype("prototype_red_brick", materials["brick"], prototypes_collection),
+            make_brick_prototype("prototype_gray_block", materials["raw"], prototypes_collection, (0.32, 0.16, 0.11)),
+        ],
+        debris,
+    )
+    build_secondary_debris(
+        (materials["raw"], materials["wood"], materials["metal"], materials["pvc"], materials["brick"], materials["soot"]),
+        structure,
+        detail,
+    )
+    build_rescue_group(materials, people, detail)
+
+    barrier_material = pbr_material("barrier_scan_material", "concrete_road_barrier", 1.0, False)
+    barrier = import_fbx_prototype("concrete_road_barrier", barrier_material, prototypes_collection)
+    for index, values in enumerate(((-29.0, 8.5, 1.1, -0.6), (31.0, 5.0, 1.3, 0.9), (26.0, -17.0, 1.2, -0.2))):
+        instance(barrier, "buried_barrier_{:02d}".format(index), values[:3], (2.2, 1.1, 1.0), (0.3, -0.2, values[3]), detail)
+
+    setup_camera(scene)
+    setup_lighting(scene)
+    configure_render(scene, args)
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    return scene
+
+
+def main():
+    args = parse_args()
+    scene = build_scene(args)
+    if args.save_blend:
+        blend_path = str(Path(args.output).with_suffix(".blend"))
+        bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+        print("Saved {}".format(blend_path))
+    bpy.ops.render.render(write_still=False)
+    render_result = bpy.data.images["Render Result"]
+    render_result.save_render(filepath=scene.render.filepath, scene=scene)
+    saved_result = bpy.data.images.load(scene.render.filepath, check_existing=False)
+    pixels = saved_result.pixels
+    pixel_count = len(pixels) // 4
+    pixel_step = max(1, pixel_count // 16384)
+    sampled_rgb = []
+    for pixel_index in range(0, pixel_count, pixel_step):
+        base = pixel_index * 4
+        sampled_rgb.extend(
+            (float(pixels[base]), float(pixels[base + 1]), float(pixels[base + 2]))
+        )
+    mean_value = sum(sampled_rgb) / max(1, len(sampled_rgb))
+    minimum = min(sampled_rgb, default=0.0)
+    maximum = max(sampled_rgb, default=0.0)
+    print(
+        "Render acceptance: min={:.6f} mean={:.6f} max={:.6f}".format(
+            minimum, mean_value, maximum
+        )
+    )
+    if mean_value < 0.01 or maximum < 0.08:
+        bpy.data.images.remove(saved_result)
+        if os.path.exists(scene.render.filepath):
+            os.unlink(scene.render.filepath)
+        raise RuntimeError("Rendered RGB failed non-black pixel acceptance")
+    bpy.data.images.remove(saved_result)
+    print("Rendered {}".format(scene.render.filepath))
+
+
+if __name__ == "__main__":
+    main()

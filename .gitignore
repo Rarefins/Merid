@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Downloaded third-party assets and catalogs
+assets/
+asset_catalog/
+
+# Generated Blender and dataset outputs
+output*/
+preview_remote/
+*.blend
+*.blend1
+*.exr
+
+# Local references, logs, and credentials
+references/
+*.log
+.env
+.env.*
+*.pem
+*.key

@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "seed": 20260811,
+  "num_samples": 20,
+  "output_dir": "output_v2",
+  "bandpass": {
+    "wavelength_min_um": 8.0,
+    "wavelength_max_um": 14.0,
+    "samples": 241
+  },
+  "render": {
+    "resolution": [640, 512],
+    "rgb_samples": 32
+  },
+  "camera": {
+    "altitude_m": [80.0, 100.0],
+    "off_nadir_deg": [2.0, 16.0],
+    "horizontal_fov_deg": [36.0, 42.0]
+  },
+  "environment": {
+    "air_temperature_c": [12.0, 30.0],
+    "reflected_temperature_c": [8.0, 28.0],
+    "extinction_per_m": [0.0004, 0.0015]
+  },
+  "scene": {
+    "size_m": 110.0,
+    "collapsed_buildings": [3, 5],
+    "scattered_rubble": [80, 130],
+    "rubble_radius_m": 31.0,
+    "people": [3, 7],
+    "person_radius_m": 22.0
+  },
+  "materials": {
+    "soil": {
+      "temperature_c": [18.0, 38.0],
+      "emissivity": [0.91, 0.96],
+      "variation_c": [0.8, 3.0],
+      "noise_scale": [2.0, 7.0]
+    },
+    "concrete": {
+      "temperature_c": [17.0, 41.0],
+      "emissivity": [0.88, 0.95],
+      "variation_c": [0.5, 2.8],
+      "noise_scale": [3.0, 13.0]
+    },
+    "brick": {
+      "temperature_c": [19.0, 39.0],
+      "emissivity": [0.88, 0.94],
+      "variation_c": [0.5, 2.2],
+      "noise_scale": [4.0, 15.0]
+    },
+    "steel": {
+      "temperature_c": [18.0, 47.0],
+      "emissivity": [0.70, 0.86],
+      "variation_c": [0.3, 2.5],
+      "noise_scale": [5.0, 18.0]
+    },
+    "wood": {
+      "temperature_c": [17.0, 34.0],
+      "emissivity": [0.88, 0.94],
+      "variation_c": [0.4, 1.8],
+      "noise_scale": [3.0, 12.0]
+    },
+    "person_skin": {
+      "temperature_c": [31.5, 35.0],
+      "emissivity": [0.96, 0.99],
+      "variation_c": [0.2, 0.8],
+      "noise_scale": [4.0, 9.0]
+    },
+    "person_clothing": {
+      "temperature_c": [25.0, 31.0],
+      "emissivity": [0.88, 0.97],
+      "variation_c": [0.3, 1.2],
+      "noise_scale": [4.0, 12.0]
+    }
+  },
+  "sensor": {
+    "psf_sigma_px": 0.75,
+    "netd_mk": 50.0,
+    "gain_fpn_std": 0.0025,
+    "column_fpn_std": 0.001,
+    "offset_fpn_mk": 18.0,
+    "bad_pixel_fraction": 0.00015,
+    "adc_bits": 14,
+    "calibration_min_c": -20.0,
+    "calibration_max_c": 80.0,
+    "agc_low_percentile": 1.0,
+    "agc_high_percentile": 99.0,
+    "agc_gamma": 1.0,
+    "polarity": "white_hot",
+    "reference_temperature_c": 30.0,
+    "fpn_seed": 73129
+  },
+  "quality": {
+    "min_visible_pixels": 12,
+    "min_visible_fraction": 0.15
+  }
+}
