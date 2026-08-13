@@ -318,6 +318,31 @@ def cylinder_between(name, start, end, radius, material, vertices=10, target=Non
     return obj
 
 
+def cone_between(name, start, end, radius_start, radius_end, material, vertices=16, target=None):
+    start = Vector(start)
+    end = Vector(end)
+    delta = end - start
+    midpoint = (start + end) * 0.5
+    bpy.ops.mesh.primitive_cone_add(
+        vertices=vertices,
+        radius1=radius_start,
+        radius2=radius_end,
+        depth=delta.length,
+        location=midpoint,
+    )
+    obj = bpy.context.object
+    obj.name = name
+    obj.rotation_mode = 'QUATERNION'
+    obj.rotation_quaternion = delta.to_track_quat('Z', 'Y')
+    obj.data.materials.append(material)
+    for polygon in obj.data.polygons:
+        polygon.use_smooth = True
+    add_bevel(obj, min(min(radius_start, radius_end) * 0.18, 0.012), 1)
+    if target:
+        move_to_collection(obj, target)
+    return obj
+
+
 def bent_wire(name, points, radius, material, target):
     curve = bpy.data.curves.new(name + "_curve", "CURVE")
     curve.dimensions = "3D"
@@ -498,7 +523,7 @@ def build_surviving_platform(materials, structure, detail):
         )
 
 
-def build_collapsed_clusters(concrete, raw, dark, structure, detail):
+def build_collapsed_clusters_grid(concrete, raw, dark, structure, detail):
     specs = (
         (-20.0, 3.0, -0.28, 20.0, 13.5, 3),
         (13.0, 4.5, 0.24, 19.0, 14.0, 3),
@@ -556,6 +581,111 @@ def build_collapsed_clusters(concrete, raw, dark, structure, detail):
                 bevel=0.02,
                 target=detail,
             )
+
+
+def build_collapsed_clusters(concrete, raw, dark, structure, detail):
+    specs = (
+        (-20.0, 3.0, -0.28, 20.0, 13.5, 3),
+        (13.0, 4.5, 0.24, 19.0, 14.0, 3),
+        (-8.0, -10.0, 0.12, 22.0, 13.0, 2),
+        (22.0, -10.0, -0.36, 18.0, 12.0, 2),
+        (-30.0, -8.0, 0.42, 13.0, 15.0, 2),
+    )
+    for cluster_index, (cx, cy, heading, width, depth, layers) in enumerate(specs):
+        piece_count = 8 + layers * 3
+        for piece_index in range(piece_count):
+            layer = min(layers - 1, int(piece_index * layers / float(piece_count)))
+            radial = math.sqrt(random.random())
+            local_x = random.uniform(-0.46, 0.46) * width * radial
+            local_y = random.uniform(-0.44, 0.44) * depth * radial
+            world_x = cx + math.cos(heading) * local_x - math.sin(heading) * local_y
+            world_y = cy + math.sin(heading) * local_x + math.cos(heading) * local_y
+            z = 0.42 + layer * random.uniform(0.52, 0.82) + random.uniform(-0.12, 0.34)
+            piece_width = width * random.uniform(0.22, 0.57)
+            piece_depth = depth * random.uniform(0.20, 0.52)
+            rotation_z = heading + random.uniform(-0.48, 0.48)
+            create_slab(
+                'collapsed_irregular_{:02d}_{:02d}'.format(cluster_index, piece_index),
+                (world_x, world_y, z),
+                piece_width,
+                piece_depth,
+                random.uniform(0.22, 0.52),
+                (
+                    random.uniform(-0.28, 0.28),
+                    random.uniform(-0.30, 0.30),
+                    rotation_z,
+                ),
+                concrete if random.random() < 0.72 else raw,
+                raw,
+                structure,
+            )
+            if random.random() < 0.58:
+                edge_angle = rotation_z + random.choice((-1.0, 1.0)) * random.uniform(0.2, 0.75)
+                for bar_index in range(random.randint(2, 5)):
+                    start = (
+                        world_x + random.uniform(-0.42, 0.42) * piece_width,
+                        world_y + random.uniform(-0.40, 0.40) * piece_depth,
+                        z + random.uniform(0.05, 0.34),
+                    )
+                    bar_length = random.uniform(0.8, 3.8)
+                    end = (
+                        start[0] + math.cos(edge_angle) * bar_length,
+                        start[1] + math.sin(edge_angle) * bar_length,
+                        start[2] + random.uniform(-0.45, 0.55),
+                    )
+                    cylinder_between(
+                        'exposed_fracture_rebar_{:02d}_{:02d}_{:02d}'.format(
+                            cluster_index, piece_index, bar_index
+                        ),
+                        start,
+                        end,
+                        random.uniform(0.012, 0.026),
+                        dark,
+                        8,
+                        detail,
+                    )
+
+        for void_index in range(3 if layers > 2 else 2):
+            create_box(
+                'collapse_shadow_void_{:02d}_{:02d}'.format(cluster_index, void_index),
+                (
+                    cx + random.uniform(-0.22, 0.22) * width,
+                    cy + random.uniform(-0.25, 0.25) * depth,
+                    random.uniform(0.35, 1.15),
+                ),
+                (
+                    random.uniform(2.2, 5.8),
+                    random.uniform(1.0, 2.7),
+                    random.uniform(0.16, 0.36),
+                ),
+                dark,
+                rotation=(
+                    random.uniform(-0.18, 0.18),
+                    random.uniform(-0.18, 0.18),
+                    heading + random.uniform(-0.5, 0.5),
+                ),
+                bevel=0.02,
+                target=detail,
+            )
+
+        if cluster_index in (0, 1, 3):
+            wall = create_broken_wall(
+                'fallen_facade_fragment_{:02d}'.format(cluster_index),
+                (
+                    cx + random.uniform(-0.18, 0.18) * width,
+                    cy + random.uniform(-0.16, 0.16) * depth,
+                    random.uniform(0.45, 1.4),
+                ),
+                width * random.uniform(0.35, 0.62),
+                random.uniform(2.4, 4.5),
+                random.uniform(0.24, 0.38),
+                heading + random.uniform(-0.35, 0.35),
+                concrete,
+                raw,
+                structure,
+            )
+            wall.rotation_euler[0] = random.uniform(0.62, 1.18)
+            wall.rotation_euler[1] = random.uniform(-0.22, 0.22)
 
 
 def scatter_debris(prototypes, brick_prototypes, debris_collection):
@@ -678,7 +808,7 @@ def build_secondary_debris(materials, structure, detail):
         )
 
 
-def create_rescuer(index, x, y, ground_z, heading, pose, materials, people):
+def create_rescuer_legacy(index, x, y, ground_z, heading, pose, materials, people):
     orange, orange_dark, helmet, reflective, glove = materials
     forward = Vector((math.sin(heading), math.cos(heading), 0.0))
     right = Vector((math.cos(heading), -math.sin(heading), 0.0))
@@ -744,6 +874,87 @@ def create_rescuer(index, x, y, ground_z, heading, pose, materials, people):
     return vest
 
 
+def create_rescuer(index, x, y, ground_z, heading, pose, materials, people):
+    orange, orange_dark, helmet, reflective, glove = materials
+    forward = Vector((math.sin(heading), math.cos(heading), 0.0))
+    right = Vector((math.cos(heading), -math.sin(heading), 0.0))
+    base = Vector((x, y, ground_z))
+    if pose == 'standing':
+        hip = base + Vector((0.0, 0.0, 0.80))
+        shoulder = base + Vector((0.0, 0.0, 1.36))
+        head = base + Vector((0.0, 0.0, 1.67))
+    elif pose == 'kneeling':
+        hip = base + forward * 0.12 + Vector((0.0, 0.0, 0.54))
+        shoulder = base + forward * 0.35 + Vector((0.0, 0.0, 1.02))
+        head = base + forward * 0.46 + Vector((0.0, 0.0, 1.29))
+    else:
+        hip = base + Vector((0.0, 0.0, 0.66))
+        shoulder = base + forward * 0.48 + Vector((0.0, 0.0, 0.97))
+        head = base + forward * 0.68 + Vector((0.0, 0.0, 1.15))
+
+    cone_between('rescue_torso_{:02d}'.format(index), hip, shoulder, 0.15, 0.23, orange, 20, people)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=10, radius=0.145, location=head)
+    head_obj = bpy.context.object
+    head_obj.name = 'rescue_helmet_{:02d}'.format(index)
+    head_obj.scale = (1.06, 1.0, 0.82)
+    head_obj.data.materials.append(helmet)
+    for polygon in head_obj.data.polygons:
+        polygon.use_smooth = True
+    move_to_collection(head_obj, people)
+    create_box(
+        'helmet_brim_{:02d}'.format(index),
+        head - forward * 0.06 - Vector((0.0, 0.0, 0.015)),
+        (0.28, 0.22, 0.025),
+        helmet,
+        rotation=(0.0, 0.0, -heading),
+        bevel=0.012,
+        target=people,
+    )
+
+    left_foot = base - forward * 0.11 + right * 0.13
+    right_foot = base - forward * 0.11 - right * 0.13
+    left_knee = base + forward * (0.08 if pose == 'standing' else 0.30) + right * 0.13 + Vector((0.0, 0.0, 0.38))
+    right_knee = base + forward * (0.05 if pose == 'standing' else -0.03) - right * 0.13 + Vector((0.0, 0.0, 0.38))
+    for suffix, foot, knee, hip_point in (
+        ('l', left_foot, left_knee, hip + right * 0.10),
+        ('r', right_foot, right_knee, hip - right * 0.10),
+    ):
+        cone_between('rescue_lower_leg_{}_{}'.format(index, suffix), foot, knee, 0.060, 0.082, orange_dark, 14, people)
+        cone_between('rescue_upper_leg_{}_{}'.format(index, suffix), knee, hip_point, 0.082, 0.105, orange, 14, people)
+        create_box(
+            'rescue_boot_{}_{}'.format(index, suffix),
+            foot + forward * 0.055 + Vector((0.0, 0.0, 0.025)),
+            (0.14, 0.27, 0.11),
+            glove,
+            rotation=(0.0, 0.0, -heading),
+            bevel=0.025,
+            target=people,
+        )
+
+    reach = 0.52 if pose != 'standing' else 0.36
+    for suffix, side in (('l', 1.0), ('r', -1.0)):
+        shoulder_point = shoulder + right * side * 0.18
+        hand_point = shoulder + forward * reach + right * side * 0.26 - Vector((0.0, 0.0, 0.22))
+        elbow = (shoulder_point + hand_point) * 0.5 + right * side * 0.10
+        cone_between('rescue_upper_arm_{}_{}'.format(index, suffix), shoulder_point, elbow, 0.070, 0.058, orange, 14, people)
+        cone_between('rescue_forearm_{}_{}'.format(index, suffix), elbow, hand_point, 0.058, 0.046, orange_dark, 14, people)
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=6, radius=0.058, location=hand_point)
+        hand = bpy.context.object
+        hand.name = 'rescue_glove_{}_{}'.format(index, suffix)
+        hand.data.materials.append(glove)
+        move_to_collection(hand, people)
+
+    return create_box(
+        'reflective_vest_{:02d}'.format(index),
+        shoulder - Vector((0.0, 0.0, 0.15)),
+        (0.36, 0.22, 0.20),
+        reflective,
+        rotation=(0.0, 0.0, -heading),
+        bevel=0.035,
+        target=people,
+    )
+
+
 def build_rescue_group(materials, people, detail):
     platform_z = 1.62
     create_slab(
@@ -794,13 +1005,13 @@ def build_rescue_group(materials, people, detail):
 
 
 def setup_camera(scene):
-    bpy.ops.object.camera_add(location=(0.0, -22.0, 76.0))
+    bpy.ops.object.camera_add(location=(1.5, -23.0, 72.0))
     camera = bpy.context.object
     camera.name = "uav_oblique_nadir_camera"
     camera.data.lens = 50.0
     camera.data.sensor_width = 36.0
     camera.data.dof.use_dof = False
-    target = Vector((0.0, 1.5, 1.2))
+    target = Vector((0.0, 2.0, 1.4))
     camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
     scene.camera = camera
     return camera
@@ -823,8 +1034,8 @@ def setup_lighting(scene):
     sun = bpy.context.object
     sun.name = "late_morning_hazy_sun"
     sun.rotation_euler = (math.radians(24.0), math.radians(-18.0), math.radians(-32.0))
-    sun.data.energy = 3.25
-    sun.data.angle = math.radians(6.5)
+    sun.data.energy = 2.35
+    sun.data.angle = math.radians(4.5)
     sun.data.use_shadow = True
     sun.data.use_contact_shadow = True
 
@@ -885,7 +1096,7 @@ def configure_render(scene, args):
     except TypeError:
         scene.view_settings.view_transform = "Standard"
         scene.view_settings.look = "None"
-    scene.view_settings.exposure = 0.2
+    scene.view_settings.exposure = -0.28
     scene.view_settings.gamma = 1.0
     scene.camera.data.lens = 50.0
 
