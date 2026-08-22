@@ -569,19 +569,26 @@ def build_surviving_platform(materials, structure, detail):
     for index, (x, width, depth, z, tilt) in enumerate(
         [(-23.0, 18.0, 12.0, 4.6, -0.025), (-5.0, 18.5, 12.8, 4.45, 0.018), (14.0, 20.0, 12.2, 4.72, -0.018), (29.0, 11.0, 11.5, 4.35, 0.035)]
     ):
-        create_slab(
-            "surviving_roof_{:02d}".format(index),
-            (x, 17.5 + random.uniform(-0.35, 0.35), z),
-            width,
-            depth,
-            0.48,
-            (tilt, random.uniform(-0.025, 0.025), random.uniform(-0.035, 0.035)),
-            concrete,
-            raw,
-            structure,
-            crack_material=dark,
-            crack_target=detail,
-        )
+        # Real collapsed roofs break into independently displaced fragments.
+        # Splitting the old continuous cards also exposes gaps and shadows at
+        # the top of the UAV frame.
+        segment_count = 3 if width >= 17.0 else 2
+        segment_width = width / float(segment_count)
+        for segment_index in range(segment_count):
+            offset = (segment_index - (segment_count - 1) * 0.5) * segment_width * 0.96
+            create_slab(
+                "surviving_roof_{:02d}_{:02d}".format(index, segment_index),
+                (x + offset, 17.5 + random.uniform(-0.55, 0.55), z + random.uniform(-0.12, 0.10)),
+                segment_width * random.uniform(0.82, 1.02),
+                depth * random.uniform(0.82, 1.02),
+                random.uniform(0.34, 0.52),
+                (tilt + random.uniform(-0.035, 0.035), random.uniform(-0.08, 0.08), random.uniform(-0.06, 0.06)),
+                concrete,
+                raw,
+                structure,
+                crack_material=dark,
+                crack_target=detail,
+            )
     for x in range(-31, 33, 7):
         create_box(
             "damaged_column",
@@ -594,6 +601,24 @@ def build_surviving_platform(materials, structure, detail):
         )
     create_broken_wall("top_broken_brick_wall", (-10.0, 21.5, 4.9), 21.0, 4.0, 0.32, 0.03, brick, raw, structure)
     create_broken_wall("top_broken_plaster_wall", (17.0, 21.1, 4.8), 25.0, 3.5, 0.30, -0.04, concrete, raw, structure)
+    for index in range(54):
+        x = random.uniform(-34.0, 33.0)
+        y = random.uniform(13.8, 21.0)
+        z = random.uniform(4.75, 5.45)
+        material = brick if random.random() < 0.34 else raw
+        create_slab(
+            "upper_ledger_debris_{:03d}".format(index),
+            (x, y, z),
+            random.uniform(0.24, 1.35),
+            random.uniform(0.18, 0.72),
+            random.uniform(0.08, 0.24),
+            (random.uniform(-0.35, 0.35), random.uniform(-0.35, 0.35), random.random() * math.tau),
+            material,
+            raw,
+            detail,
+            crack_material=dark,
+            crack_target=detail,
+        )
     for _ in range(18):
         x = random.uniform(-33.0, 32.0)
         y = random.uniform(11.0, 13.5)
