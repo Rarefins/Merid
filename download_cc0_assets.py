@@ -18,6 +18,9 @@ from urllib.parse import urlparse
 API_ROOT = "https://api.polyhaven.com/files/"
 
 MODEL_IDS = (
+    'namaqualand_stones_01',
+    'namaqualand_rocks_01',
+    'rock_moss_set_01',
     "rock_09",
     "stone_01",
     "sand_rocks_small_01",
@@ -27,6 +30,7 @@ MODEL_IDS = (
 )
 
 TEXTURE_IDS = (
+    'broken_brick_wall',
     "concrete_debris",
     "concrete_floor_worn_001",
     "concrete_layers_02",
@@ -86,6 +90,8 @@ def walk_urls(value, path=()):
 
 def resolution_score(path):
     lowered = [part.lower() for part in path]
+    if '1k' in lowered:
+        return -1
     if "2k" in lowered:
         return 0
     if "1k" in lowered:
@@ -135,7 +141,7 @@ def safe_name(asset_id, map_name, url):
     return "{}_{}{}".format(asset_id, map_name, ext)
 
 
-def download(url, destination, expected_md5=None):
+def download_legacy(url, destination, expected_md5=None):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and destination.stat().st_size > 0:
         payload = destination.read_bytes()
@@ -149,6 +155,46 @@ def download(url, destination, expected_md5=None):
     return len(payload)
 
 
+def download(url, destination, expected_md5=None):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        if not expected_md5:
+            return destination.stat().st_size
+        digest = hashlib.md5(destination.read_bytes()).hexdigest()
+        if digest == expected_md5:
+            return destination.stat().st_size
+        destination.unlink()
+
+    partial = Path(str(destination) + '.part')
+    command = [
+        'curl',
+        '-fL',
+        '--retry',
+        '5',
+        '--retry-all-errors',
+        '--connect-timeout',
+        '20',
+        '--max-time',
+        '600',
+        '--continue-at',
+        '-',
+        '-A',
+        'Mozilla/5.0',
+        '-o',
+        str(partial),
+        url,
+    ]
+    result = subprocess.run(command)
+    if result.returncode != 0:
+        raise RuntimeError('download failed for {}'.format(destination))
+    if expected_md5:
+        digest = hashlib.md5(partial.read_bytes()).hexdigest()
+        if digest != expected_md5:
+            raise RuntimeError('MD5 mismatch for {}'.format(partial))
+    os.replace(str(partial), str(destination))
+    return destination.stat().st_size
+
+
 def resolve_asset(asset_id):
     data = json.loads(curl_bytes(API_ROOT + asset_id).decode("utf-8"))
     entries = list(walk_urls(data))
@@ -159,13 +205,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default="assets/cc0")
     parser.add_argument("--list-only", action="store_true")
+    parser.add_argument('--asset', action='append', default=[])
     args = parser.parse_args()
 
     root = Path(args.output).resolve()
+    requested = set(args.asset)
     manifest = {"license": "CC0", "source": "Poly Haven", "assets": []}
 
     for kind, asset_ids in (("model", MODEL_IDS), ("texture", TEXTURE_IDS)):
         for asset_id in asset_ids:
+            if requested and asset_id not in requested:
+                continue
             print("Resolving {} {}".format(kind, asset_id), flush=True)
             try:
                 _, entries = resolve_asset(asset_id)

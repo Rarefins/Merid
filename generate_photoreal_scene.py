@@ -5,6 +5,7 @@ loaded by Blender, projected, composited, or used as a texture.
 """
 
 import argparse
+from array import array
 import json
 import math
 import os
@@ -412,6 +413,56 @@ def import_fbx_prototype(asset_id, material, prototype_collection):
     return obj
 
 
+def import_fbx_prototypes(asset_id, material, prototype_collection):
+    candidates = sorted((ASSET_ROOT / asset_id).glob("{}_model.fbx".format(asset_id)))
+    if not candidates:
+        print("Missing FBX collection for {}".format(asset_id))
+        return []
+
+    wrapper = node_shader_utils.ShaderImageTextureWrapper
+    if not getattr(wrapper, "_linear_fallback_installed", False):
+        original_init = wrapper.__init__
+
+        def compatible_init(self, *args, **kwargs):
+            args = list(args)
+            if len(args) >= 6 and args[5] == "Non-Color":
+                args[5] = "Linear"
+            if kwargs.get("colorspace_name") == "Non-Color":
+                kwargs["colorspace_name"] = "Linear"
+            original_init(self, *args, **kwargs)
+
+        wrapper.__init__ = compatible_init
+        wrapper._linear_fallback_installed = True
+
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=str(candidates[0]), use_custom_normals=True)
+    imported = [obj for obj in bpy.data.objects if obj not in before]
+    meshes = [obj for obj in imported if obj.type == "MESH"]
+    for extra in imported:
+        if extra.type != "MESH":
+            bpy.data.objects.remove(extra, do_unlink=True)
+
+    prototypes = []
+    for index, obj in enumerate(meshes):
+        obj.name = "prototype_{}_{:02d}".format(asset_id, index)
+        obj.data.materials.clear()
+        obj.data.materials.append(material)
+        bpy.context.view_layer.update()
+        maximum = max(obj.dimensions)
+        if maximum > 0:
+            obj.scale = tuple(component / maximum for component in obj.scale)
+        set_active(obj)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        for polygon in obj.data.polygons:
+            polygon.use_smooth = True
+        obj.location = (0.0, 0.0, -200.0 - index * 2.0)
+        obj.hide_render = True
+        move_to_collection(obj, prototype_collection)
+        prototypes.append(obj)
+    print("Imported {} independent meshes from {}".format(len(prototypes), asset_id))
+    return prototypes
+
+
 def material_variant(prototype, name, material, prototype_collection):
     if prototype is None:
         return None
@@ -688,7 +739,7 @@ def build_collapsed_clusters(concrete, raw, dark, structure, detail):
             wall.rotation_euler[1] = random.uniform(-0.22, 0.22)
 
 
-def scatter_debris(prototypes, brick_prototypes, debris_collection):
+def scatter_debris_legacy(prototypes, brick_prototypes, debris_collection):
     rock_choices = [value for value in prototypes if value]
     for index in range(930):
         x = random.uniform(-39.0, 39.0)
@@ -727,6 +778,83 @@ def scatter_debris(prototypes, brick_prototypes, debris_collection):
             (x, y, z),
             (random.uniform(0.78, 1.35), random.uniform(0.82, 1.28), random.uniform(0.8, 1.25)),
             (random.uniform(-1.1, 1.1), random.uniform(-1.1, 1.1), random.random() * math.tau),
+            debris_collection,
+        )
+
+
+def sample_collapse_zone():
+    cx, cy, radius_x, radius_y = random.choice(
+        (
+            (-20.0, 3.0, 15.0, 10.0),
+            (13.0, 4.5, 14.0, 10.0),
+            (-8.0, -10.0, 14.0, 9.0),
+            (22.0, -10.0, 11.0, 8.0),
+            (-30.0, -8.0, 8.0, 9.0),
+        )
+    )
+    angle = random.random() * math.tau
+    radial = math.sqrt(random.random())
+    return (
+        cx + math.cos(angle) * radius_x * radial,
+        cy + math.sin(angle) * radius_y * radial,
+    )
+
+
+def scatter_debris(prototypes, brick_prototypes, debris_collection):
+    rock_choices = [value for value in prototypes if value]
+    if not rock_choices:
+        raise RuntimeError("No rubble prototypes available")
+
+    for index in range(1180):
+        if random.random() < 0.90:
+            x, y = sample_collapse_zone()
+        else:
+            x = random.uniform(-38.0, 38.0)
+            y = random.uniform(-21.5, 12.0)
+        height = mound_height(x, y)
+        value = random.random()
+        if value < 0.57:
+            size = random.uniform(0.10, 0.30)
+        elif value < 0.92:
+            size = random.uniform(0.30, 0.82)
+        else:
+            size = random.uniform(0.82, 1.45)
+        proto = random.choice(rock_choices)
+        instance(
+            proto,
+            "graded_scanned_rubble_{:04d}".format(index),
+            (x, y, height + size * random.uniform(0.08, 0.30)),
+            (
+                size * random.uniform(0.72, 1.30),
+                size * random.uniform(0.70, 1.28),
+                size * random.uniform(0.55, 1.12),
+            ),
+            (
+                random.uniform(-1.25, 1.25),
+                random.uniform(-1.25, 1.25),
+                random.random() * math.tau,
+            ),
+            debris_collection,
+        )
+
+    for index in range(760):
+        x, y = sample_collapse_zone()
+        z = mound_height(x, y) + random.uniform(0.02, 0.18)
+        proto = random.choice(brick_prototypes)
+        instance(
+            proto,
+            "graded_loose_brick_{:04d}".format(index),
+            (x, y, z),
+            (
+                random.uniform(0.78, 1.35),
+                random.uniform(0.82, 1.28),
+                random.uniform(0.80, 1.25),
+            ),
+            (
+                random.uniform(-1.1, 1.1),
+                random.uniform(-1.1, 1.1),
+                random.random() * math.tau,
+            ),
             debris_collection,
         )
 
@@ -1148,10 +1276,28 @@ def build_scene(args):
     rock = import_fbx_prototype("rock_09", rock_mat, prototypes_collection)
     stone = import_fbx_prototype("stone_01", stone_mat, prototypes_collection)
     small_rock = import_fbx_prototype("sand_rocks_small_01", small_rock_mat, prototypes_collection)
+    scanned_stones = import_fbx_prototypes(
+        "namaqualand_stones_01", materials["raw"], prototypes_collection
+    )
+    scanned_rocks = import_fbx_prototypes(
+        "namaqualand_rocks_01", materials["raw"], prototypes_collection
+    )
     concrete_rock = material_variant(rock, "prototype_scanned_concrete_chunk", materials["raw"], prototypes_collection)
     brick_rock = material_variant(stone, "prototype_scanned_brick_chunk", materials["brick"], prototypes_collection)
+    scanned_brick = [
+        material_variant(
+            prototype,
+            "prototype_scanned_brick_{:02d}".format(index),
+            materials["brick"],
+            prototypes_collection,
+        )
+        for index, prototype in enumerate(scanned_stones)
+    ]
     scatter_debris(
-        [rock, stone, small_rock, concrete_rock, concrete_rock, brick_rock],
+        [rock, stone, small_rock, concrete_rock, brick_rock]
+        + scanned_stones
+        + scanned_rocks
+        + scanned_brick,
         [
             make_brick_prototype("prototype_red_brick", materials["brick"], prototypes_collection),
             make_brick_prototype("prototype_gray_block", materials["raw"], prototypes_collection, (0.32, 0.16, 0.11)),
@@ -1189,13 +1335,19 @@ def main():
     render_result.save_render(filepath=scene.render.filepath, scene=scene)
     saved_result = bpy.data.images.load(scene.render.filepath, check_existing=False)
     pixels = saved_result.pixels
-    pixel_count = len(pixels) // 4
+    pixel_values = array("f", [0.0]) * len(pixels)
+    pixels.foreach_get(pixel_values)
+    pixel_count = len(pixel_values) // 4
     pixel_step = max(1, pixel_count // 16384)
     sampled_rgb = []
     for pixel_index in range(0, pixel_count, pixel_step):
         base = pixel_index * 4
         sampled_rgb.extend(
-            (float(pixels[base]), float(pixels[base + 1]), float(pixels[base + 2]))
+            (
+                float(pixel_values[base]),
+                float(pixel_values[base + 1]),
+                float(pixel_values[base + 2]),
+            )
         )
     mean_value = sum(sampled_rgb) / max(1, len(sampled_rgb))
     minimum = min(sampled_rgb, default=0.0)
