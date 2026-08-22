@@ -254,7 +254,19 @@ def jagged_rectangle(width, depth, edge_points=5, jitter=0.28):
     return points
 
 
-def create_slab(name, location, width, depth, thickness, rotation, top_material, edge_material, target):
+def create_slab(
+    name,
+    location,
+    width,
+    depth,
+    thickness,
+    rotation,
+    top_material,
+    edge_material,
+    target,
+    crack_material=None,
+    crack_target=None,
+):
     outline = jagged_rectangle(width, depth, random.randint(4, 7), min(width, depth) * 0.055)
     count = len(outline)
     vertices = [(x, y, -thickness / 2) for x, y in outline]
@@ -272,6 +284,27 @@ def create_slab(name, location, width, depth, thickness, rotation, top_material,
     obj.location = location
     obj.rotation_euler = rotation
     add_bevel(obj, min(0.065, thickness * 0.14), 2)
+    if crack_material and crack_target:
+        # Hairline cracks are real geometry so they receive the same lighting
+        # and occlusion as the fracture face instead of becoming a flat decal.
+        bpy.context.view_layer.update()
+        crack_count = random.randint(1, 3)
+        for crack_index in range(crack_count):
+            cx = random.uniform(-width * 0.28, width * 0.28)
+            cy = random.uniform(-depth * 0.28, depth * 0.28)
+            points = []
+            for step in range(random.randint(2, 4)):
+                local_x = cx + step * random.uniform(-0.20, 0.20) * width
+                local_y = cy + step * random.uniform(-0.17, 0.17) * depth
+                local_z = thickness * 0.5 + 0.012
+                points.append(obj.matrix_world @ Vector((local_x, local_y, local_z)))
+            bent_wire(
+                '{}_hairline_crack_{:02d}'.format(name, crack_index),
+                points,
+                random.uniform(0.008, 0.018),
+                crack_material,
+                crack_target,
+            )
     return obj
 
 
@@ -546,6 +579,8 @@ def build_surviving_platform(materials, structure, detail):
             concrete,
             raw,
             structure,
+            crack_material=dark,
+            crack_target=detail,
         )
     for x in range(-31, 33, 7):
         create_box(
@@ -671,6 +706,8 @@ def build_collapsed_clusters(concrete, raw, dark, structure, detail):
                 concrete if random.random() < 0.72 else raw,
                 raw,
                 structure,
+                crack_material=dark,
+                crack_target=detail,
             )
             if random.random() < 0.58:
                 edge_angle = rotation_z + random.choice((-1.0, 1.0)) * random.uniform(0.2, 0.75)
