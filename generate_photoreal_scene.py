@@ -1176,6 +1176,39 @@ def build_rescue_group(materials, people, detail):
         materials["raw"],
         detail,
     )
+    # Break the near edge into a real collapse boundary.  The UAV camera sees
+    # this edge prominently; exposed reinforcement and voids stop the slab
+    # reading as a clean presentation platform.
+    front_edge_y = 0.8 - 3.1
+    for chip_index, (chip_x, chip_y, chip_z, chip_size, chip_rotation) in enumerate(
+        (
+            (-3.55, front_edge_y - 0.02, platform_z - 0.11, (0.74, 0.34, 0.23), -0.28),
+            (-2.25, front_edge_y + 0.04, platform_z - 0.15, (0.48, 0.28, 0.30), 0.18),
+            (2.10, front_edge_y - 0.03, platform_z - 0.13, (0.62, 0.30, 0.25), -0.08),
+            (3.42, front_edge_y + 0.06, platform_z - 0.18, (0.42, 0.25, 0.34), 0.31),
+        )
+    ):
+        create_box(
+            "central_slab_broken_edge_{:02d}".format(chip_index),
+            (chip_x, chip_y, chip_z),
+            chip_size,
+            materials["raw"] if chip_index % 2 == 0 else materials["brick"],
+            rotation=(random.uniform(-0.18, 0.18), random.uniform(-0.22, 0.22), chip_rotation),
+            bevel=0.022,
+            target=detail,
+        )
+    for rebar_index, x in enumerate((-3.45, -2.75, 2.45, 3.25)):
+        bent_wire(
+            "central_slab_exposed_rebar_{:02d}".format(rebar_index),
+            (
+                (x, front_edge_y + 0.04, platform_z - 0.02),
+                (x + random.uniform(-0.16, 0.16), front_edge_y - 0.10, platform_z - 0.23),
+                (x + random.uniform(-0.34, 0.34), front_edge_y - 0.18, platform_z - 0.17),
+            ),
+            0.026,
+            materials["metal"],
+            detail,
+        )
     # Blend the operational area into the collapse field. Thin irregular dust
     # deposits and embedded cracks prevent the slab from reading as a clean
     # presentation stage while remaining below the rescuers' feet.
