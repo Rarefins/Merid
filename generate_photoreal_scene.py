@@ -920,15 +920,17 @@ def build_secondary_debris(materials, structure, detail):
             raw,
             structure,
         )
-    for index in range(18):
+    # Broad, irregular soot and wet-dust stains create the regional tonal
+    # variation visible in post-collapse ground without a tiled decal look.
+    for index in range(34):
         x = random.uniform(-32.0, 32.0)
         y = random.uniform(-17.0, 12.0)
         create_slab(
             "soot_dust_patch_{:03d}".format(index),
             (x, y, mound_height(x, y) + 0.045),
-            random.uniform(1.0, 4.0),
-            random.uniform(0.6, 2.5),
-            0.025,
+            random.uniform(0.8, 3.8),
+            random.uniform(0.5, 2.4),
+            random.uniform(0.018, 0.045),
             (0.0, 0.0, random.random() * math.tau),
             soot,
             soot,
@@ -1083,6 +1085,20 @@ def create_rescuer(index, x, y, ground_z, heading, pose, materials, people):
     )
 
 
+def add_reflective_bands(index, shoulder, heading, reflective, people):
+    """Add thin fabric bands that break up the torso silhouette at UAV scale."""
+    for band_index, offset in enumerate((0.08, -0.09)):
+        create_box(
+            'reflective_band_{:02d}_{}'.format(index, band_index),
+            shoulder - Vector((0.0, 0.0, 0.15 + offset)),
+            (0.40, 0.245, 0.028),
+            reflective,
+            rotation=(0.0, 0.0, -heading),
+            bevel=0.008,
+            target=people,
+        )
+
+
 def build_rescue_group(materials, people, detail):
     platform_z = 1.62
     create_slab(
@@ -1130,16 +1146,30 @@ def build_rescue_group(materials, people, detail):
     )
     for index, (x, y, person_heading, pose) in enumerate(rescue_specs):
         create_rescuer(index, x, y, platform_z + 0.02, person_heading, pose, rescue_materials, people)
+        # The bands are separate geometry so they cast small, readable shadows
+        # instead of flattening the entire torso to one orange primitive.
+        forward = Vector((math.sin(person_heading), math.cos(person_heading), 0.0))
+        shoulder_forward = 0.0 if pose == 'standing' else 0.35 if pose == 'kneeling' else 0.48
+        shoulder_z = platform_z + (1.36 if pose == 'standing' else 1.02 if pose == 'kneeling' else 0.97)
+        add_reflective_bands(
+            index,
+            Vector((x, y, platform_z + 0.02)) + forward * shoulder_forward + Vector((0.0, 0.0, shoulder_z - (platform_z + 0.02))),
+            person_heading,
+            materials['reflective'],
+            people,
+        )
 
 
 def setup_camera(scene):
-    bpy.ops.object.camera_add(location=(1.5, -23.0, 72.0))
+    # Keep the nadir-oblique UAV look, but use a tighter field of view so the
+    # rescue operation and the collapsed structure occupy useful image area.
+    bpy.ops.object.camera_add(location=(2.0, -20.0, 54.0))
     camera = bpy.context.object
     camera.name = "uav_oblique_nadir_camera"
-    camera.data.lens = 50.0
+    camera.data.lens = 58.0
     camera.data.sensor_width = 36.0
     camera.data.dof.use_dof = False
-    target = Vector((0.0, 2.0, 1.4))
+    target = Vector((0.0, 3.0, 1.5))
     camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
     scene.camera = camera
     return camera
@@ -1251,11 +1281,13 @@ def build_scene(args):
         "metal": procedural_material("rusted_rebar", (0.115, 0.055, 0.026, 1.0), 0.62, 0.55, 8.0, 0.22),
         "wood": procedural_material("splintered_dirty_wood", (0.20, 0.105, 0.052, 1.0), 0.86, 0.0, 7.0, 0.24),
         "pvc": procedural_material("dusty_pvc", (0.32, 0.35, 0.35, 1.0), 0.67, 0.0, 10.0, 0.08),
-        "soot": procedural_material("soot_and_wet_dust", (0.055, 0.045, 0.037, 1.0), 0.96, 0.0, 5.0, 0.1),
-        "orange": procedural_material("rescue_orange", (0.94, 0.165, 0.012, 1.0), 0.61, 0.0, 10.0, 0.05),
-        "orange_dark": procedural_material("rescue_orange_shadow", (0.56, 0.052, 0.006, 1.0), 0.70, 0.0, 8.0, 0.05),
-        "helmet": procedural_material("rescue_helmet", (0.98, 0.31, 0.015, 1.0), 0.36, 0.0, 14.0, 0.03),
-        "reflective": procedural_material("rescue_reflective", (0.78, 0.92, 0.16, 1.0), 0.42, 0.0, 12.0, 0.02),
+        "soot": procedural_material("soot_and_wet_dust", (0.095, 0.070, 0.052, 1.0), 0.96, 0.0, 5.0, 0.1),
+        # Desaturated workwear retains the visual cue of a rescue team without
+        # producing the synthetic neon-orange blobs seen in the first previews.
+        "orange": procedural_material("rescue_orange", (0.64, 0.095, 0.018, 1.0), 0.68, 0.0, 10.0, 0.08),
+        "orange_dark": procedural_material("rescue_orange_shadow", (0.30, 0.030, 0.008, 1.0), 0.76, 0.0, 8.0, 0.08),
+        "helmet": procedural_material("rescue_helmet", (0.72, 0.18, 0.012, 1.0), 0.43, 0.0, 14.0, 0.05),
+        "reflective": procedural_material("rescue_reflective", (0.62, 0.73, 0.105, 1.0), 0.48, 0.0, 12.0, 0.03),
         "glove": procedural_material("work_gloves", (0.08, 0.095, 0.105, 1.0), 0.82, 0.0, 10.0, 0.05),
         "stretcher": procedural_material("stretcher_fabric", (0.55, 0.045, 0.018, 1.0), 0.72, 0.0, 6.0, 0.05),
         "victim": procedural_material("victim_dusty_clothes", (0.11, 0.13, 0.14, 1.0), 0.88, 0.0, 8.0, 0.08),
