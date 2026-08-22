@@ -1415,6 +1415,14 @@ def build_rescue_equipment(materials, detail, prototypes_collection):
         (0.0, 0.04, math.radians(-18.0)),
         detail,
     )
+    instance(
+        crate,
+        "rescue_crate_partially_buried",
+        (2.55, 0.35, 1.62 + 0.28),
+        (0.58, 0.52, 0.48),
+        (math.radians(-10.0), 0.0, math.radians(28.0)),
+        detail,
+    )
 
 
 def build_collapsed_building_shell(materials, structure, detail):
@@ -1607,16 +1615,6 @@ def build_foreground_occlusion(materials, detail, debris, rubble_prototypes):
                 (random.uniform(-0.7, 0.7), random.uniform(-0.7, 0.7), random.random() * math.tau),
                 debris,
             )
-    instance(
-        crate,
-        "rescue_crate_partially_buried",
-        (2.55, 0.35, platform_z + 0.28),
-        (0.58, 0.52, 0.48),
-        (math.radians(-10.0), 0.0, math.radians(28.0)),
-        detail,
-    )
-
-
 def setup_camera(scene):
     # Keep the nadir-oblique UAV look, but use a tighter field of view so the
     # rescue operation and the collapsed structure occupy useful image area.
