@@ -643,7 +643,9 @@ def build_collapsed_clusters(concrete, raw, dark, structure, detail):
         (-30.0, -8.0, 0.42, 13.0, 15.0, 2),
     )
     for cluster_index, (cx, cy, heading, width, depth, layers) in enumerate(specs):
-        piece_count = 8 + layers * 3
+        # A smaller structural-fragment band avoids the repeated giant plate
+        # shapes that dominated earlier overhead previews.
+        piece_count = 13 + layers * 4
         for piece_index in range(piece_count):
             layer = min(layers - 1, int(piece_index * layers / float(piece_count)))
             radial = math.sqrt(random.random())
@@ -652,8 +654,8 @@ def build_collapsed_clusters(concrete, raw, dark, structure, detail):
             world_x = cx + math.cos(heading) * local_x - math.sin(heading) * local_y
             world_y = cy + math.sin(heading) * local_x + math.cos(heading) * local_y
             z = 0.42 + layer * random.uniform(0.52, 0.82) + random.uniform(-0.12, 0.34)
-            piece_width = width * random.uniform(0.22, 0.57)
-            piece_depth = depth * random.uniform(0.20, 0.52)
+            piece_width = width * random.uniform(0.14, 0.38)
+            piece_depth = depth * random.uniform(0.14, 0.38)
             rotation_z = heading + random.uniform(-0.48, 0.48)
             create_slab(
                 'collapsed_irregular_{:02d}_{:02d}'.format(cluster_index, piece_index),
@@ -1112,6 +1114,43 @@ def build_rescue_group(materials, people, detail):
         materials["raw"],
         detail,
     )
+    # Blend the operational area into the collapse field. Thin irregular dust
+    # deposits and embedded cracks prevent the slab from reading as a clean
+    # presentation stage while remaining below the rescuers' feet.
+    for patch_index, (px, py, width, depth, rotation) in enumerate(
+        (
+            (-3.1, 1.6, 1.7, 0.75, 0.18),
+            (3.2, 0.5, 1.4, 0.65, -0.35),
+            (-0.4, -1.0, 2.0, 0.55, 0.08),
+            (2.2, 2.8, 1.1, 0.50, 0.48),
+        )
+    ):
+        create_slab(
+            'rescue_slab_dust_{:02d}'.format(patch_index),
+            (px, py, platform_z - 0.004),
+            width,
+            depth,
+            0.012,
+            (0.0, 0.0, rotation),
+            materials['soot'],
+            materials['soot'],
+            detail,
+        )
+    crack_z = platform_z + 0.006
+    for crack_index, points in enumerate(
+        (
+            ((-4.0, 2.5, crack_z), (-3.2, 2.0, crack_z), (-2.5, 1.6, crack_z)),
+            ((2.7, -1.2, crack_z), (2.1, -0.7, crack_z), (1.5, -0.4, crack_z)),
+            ((3.8, 2.1, crack_z), (3.1, 1.8, crack_z), (2.7, 1.2, crack_z)),
+        )
+    ):
+        bent_wire(
+            'rescue_slab_crack_{:02d}'.format(crack_index),
+            points,
+            0.014,
+            materials['dark'],
+            detail,
+        )
     create_box("stretcher_bed", (0.1, 0.9, platform_z + 0.19), (1.9, 0.58, 0.09), materials["stretcher"], rotation=(0.0, 0.0, 0.18), bevel=0.025, target=people)
     heading = 0.18
     rail_forward = Vector((math.cos(heading), math.sin(heading), 0.0))
@@ -1127,6 +1166,37 @@ def build_rescue_group(materials, people, detail):
     victim_head.name = "injured_person_head"
     victim_head.data.materials.append(materials["skin"])
     move_to_collection(victim_head, people)
+
+    create_box(
+        'medical_response_bag',
+        (-0.35, 2.45, platform_z + 0.12),
+        (0.52, 0.34, 0.22),
+        materials['stretcher'],
+        rotation=(0.0, 0.0, -0.22),
+        bevel=0.055,
+        target=people,
+    )
+    cylinder_between(
+        'medical_bag_handle',
+        (-0.50, 2.44, platform_z + 0.25),
+        (-0.20, 2.37, platform_z + 0.25),
+        0.018,
+        materials['glove'],
+        8,
+        people,
+    )
+    for fragment_index, (fx, fy, sx, sy) in enumerate(
+        ((-4.0, -1.5, 0.45, 0.28), (4.0, 1.9, 0.38, 0.24), (-3.7, 3.1, 0.32, 0.20), (3.3, -1.4, 0.50, 0.30))
+    ):
+        create_box(
+            'rescue_edge_fragment_{:02d}'.format(fragment_index),
+            (fx, fy, platform_z + 0.06),
+            (sx, sy, random.uniform(0.10, 0.18)),
+            materials['raw'] if fragment_index % 2 == 0 else materials['brick'],
+            rotation=(random.uniform(-0.25, 0.25), random.uniform(-0.25, 0.25), random.random() * math.tau),
+            bevel=0.025,
+            target=detail,
+        )
 
     rescue_specs = (
         (-1.25, 1.85, -1.35, "kneeling"),
@@ -1163,13 +1233,13 @@ def build_rescue_group(materials, people, detail):
 def setup_camera(scene):
     # Keep the nadir-oblique UAV look, but use a tighter field of view so the
     # rescue operation and the collapsed structure occupy useful image area.
-    bpy.ops.object.camera_add(location=(2.0, -20.0, 54.0))
+    bpy.ops.object.camera_add(location=(3.0, -31.0, 43.0))
     camera = bpy.context.object
     camera.name = "uav_oblique_nadir_camera"
     camera.data.lens = 58.0
     camera.data.sensor_width = 36.0
     camera.data.dof.use_dof = False
-    target = Vector((0.0, 3.0, 1.5))
+    target = Vector((0.0, 2.0, 1.5))
     camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
     scene.camera = camera
     return camera
@@ -1183,8 +1253,8 @@ def setup_lighting(scene):
     links = world.node_tree.links
     nodes.clear()
     background = nodes.new("ShaderNodeBackground")
-    background.inputs["Color"].default_value = (0.48, 0.53, 0.59, 1.0)
-    background.inputs["Strength"].default_value = 0.62
+    background.inputs["Color"].default_value = (0.34, 0.39, 0.43, 1.0)
+    background.inputs["Strength"].default_value = 0.46
     output = nodes.new("ShaderNodeOutputWorld")
     links.new(background.outputs["Background"], output.inputs["Surface"])
 
@@ -1192,8 +1262,8 @@ def setup_lighting(scene):
     sun = bpy.context.object
     sun.name = "late_morning_hazy_sun"
     sun.rotation_euler = (math.radians(24.0), math.radians(-18.0), math.radians(-32.0))
-    sun.data.energy = 2.35
-    sun.data.angle = math.radians(4.5)
+    sun.data.energy = 2.85
+    sun.data.angle = math.radians(3.0)
     sun.data.use_shadow = True
     sun.data.use_contact_shadow = True
 
@@ -1254,9 +1324,9 @@ def configure_render(scene, args):
     except TypeError:
         scene.view_settings.view_transform = "Standard"
         scene.view_settings.look = "None"
-    scene.view_settings.exposure = -0.28
+    scene.view_settings.exposure = -0.16
     scene.view_settings.gamma = 1.0
-    scene.camera.data.lens = 50.0
+    scene.camera.data.lens = 58.0
 
 
 def build_scene(args):
