@@ -27,6 +27,11 @@ MODEL_IDS = (
     "concrete_road_barrier",
     "modular_pipes",
     "cement_bag",
+    # Context assets for the rescue operation.  These are CC0 Poly Haven
+    # models and are downloaded only on the render server.
+    "portable_generator",
+    "wooden_ladder",
+    "wooden_military_crate",
 )
 
 TEXTURE_IDS = (

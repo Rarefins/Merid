@@ -1292,6 +1292,76 @@ def build_rescue_group(materials, people, detail):
         )
 
 
+def build_rescue_equipment(materials, detail, prototypes_collection):
+    """Place varied field equipment around the active rescue area.
+
+    Scanned props provide real-world scale cues and occlusion boundaries that
+    procedural rubble alone cannot supply.  Missing downloads remain a valid
+    degraded mode so the scene can still render from a clean checkout.
+    """
+    generator = import_fbx_prototype(
+        "portable_generator", materials["equipment_metal"], prototypes_collection
+    )
+    ladder = import_fbx_prototype(
+        "wooden_ladder", materials["equipment_wood"], prototypes_collection
+    )
+    crate = import_fbx_prototype(
+        "wooden_military_crate", materials["equipment_wood"], prototypes_collection
+    )
+
+    platform_z = 1.62
+    # The camera approaches from negative Y.  Props are intentionally offset
+    # from the stretcher and partially tucked into the collapse edge.
+    instance(
+        generator,
+        "rescue_generator_active",
+        (3.15, 2.35, platform_z + 0.58),
+        (0.92, 0.74, 0.70),
+        (0.02, -0.08, -0.35),
+        detail,
+    )
+    instance(
+        generator,
+        "rescue_generator_shadow",
+        (-3.45, 2.95, platform_z + 0.46),
+        (0.72, 0.58, 0.54),
+        (0.04, 0.12, 1.1),
+        detail,
+    )
+    instance(
+        ladder,
+        "rescue_ladder_leaning",
+        (-3.0, 0.15, platform_z + 0.90),
+        (1.82, 0.42, 0.42),
+        (0.0, math.radians(-18.0), math.radians(14.0)),
+        detail,
+    )
+    instance(
+        ladder,
+        "rescue_ladder_buried",
+        (3.55, -0.35, platform_z + 0.38),
+        (1.22, 0.30, 0.30),
+        (math.radians(8.0), math.radians(22.0), math.radians(-28.0)),
+        detail,
+    )
+    instance(
+        crate,
+        "rescue_crate_open_area",
+        (-2.55, 2.15, platform_z + 0.40),
+        (0.68, 0.62, 0.62),
+        (0.0, 0.04, math.radians(-18.0)),
+        detail,
+    )
+    instance(
+        crate,
+        "rescue_crate_partially_buried",
+        (2.55, 0.35, platform_z + 0.28),
+        (0.58, 0.52, 0.48),
+        (math.radians(-10.0), 0.0, math.radians(28.0)),
+        detail,
+    )
+
+
 def setup_camera(scene):
     # Keep the nadir-oblique UAV look, but use a tighter field of view so the
     # rescue operation and the collapsed structure occupy useful image area.
@@ -1424,6 +1494,12 @@ def build_scene(args):
         "stretcher": procedural_material("stretcher_fabric", (0.55, 0.045, 0.018, 1.0), 0.72, 0.0, 6.0, 0.05),
         "victim": procedural_material("victim_dusty_clothes", (0.11, 0.13, 0.14, 1.0), 0.88, 0.0, 8.0, 0.08),
         "skin": procedural_material("skin", (0.36, 0.19, 0.115, 1.0), 0.62, 0.0, 10.0, 0.03),
+        "equipment_metal": procedural_material(
+            "field_equipment_generator", (0.075, 0.090, 0.082, 1.0), 0.76, 0.18, 12.0, 0.12
+        ),
+        "equipment_wood": procedural_material(
+            "field_equipment_weathered_wood", (0.18, 0.082, 0.030, 1.0), 0.90, 0.0, 7.0, 0.20
+        ),
     }
 
     build_ground(materials["ground"], structure)
@@ -1474,6 +1550,7 @@ def build_scene(args):
         detail,
     )
     build_rescue_group(materials, people, detail)
+    build_rescue_equipment(materials, detail, prototypes_collection)
 
     barrier_material = pbr_material("barrier_scan_material", "concrete_road_barrier", 1.0, False)
     barrier = import_fbx_prototype("concrete_road_barrier", barrier_material, prototypes_collection)
