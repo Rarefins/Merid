@@ -1415,6 +1415,198 @@ def build_rescue_equipment(materials, detail, prototypes_collection):
         (0.0, 0.04, math.radians(-18.0)),
         detail,
     )
+
+
+def build_collapsed_building_shell(materials, structure, detail):
+    """Build a readable partial building collapse behind the rescue zone.
+
+    The shell supplies structural causality missing from a rubble-only field:
+    remaining floor levels, broken columns, a partial facade and displaced
+    slabs.  It is intentionally incomplete so the camera still sees into the
+    search area.
+    """
+    levels = ((3.55, 0.06), (5.72, -0.10), (7.82, 0.13))
+    floor_specs = (
+        (-5.4, 10.3, 15.5, 7.2, 0.06),
+        (-4.8, 10.0, 13.8, 6.8, -0.12),
+        (-5.2, 10.4, 12.8, 6.2, 0.10),
+    )
+    for level_index, ((z, tilt), (cx, cy, width, depth, yaw)) in enumerate(zip(levels, floor_specs)):
+        create_slab(
+            "collapsed_building_floor_{:02d}".format(level_index),
+            (cx, cy, z),
+            width,
+            depth,
+            random.uniform(0.30, 0.46),
+            (tilt, random.uniform(-0.08, 0.08), yaw),
+            materials["concrete"],
+            materials["raw"],
+            structure,
+            crack_material=materials["dark"],
+            crack_target=detail,
+        )
+
+    # Only some columns remain continuous; the missing bays explain the
+    # displaced floors and expose the interior voids.
+    column_positions = (
+        (-11.3, 7.25, 2.4), (-5.5, 7.15, 3.2), (1.2, 7.35, 2.2),
+        (-11.0, 13.3, 2.8), (-4.0, 13.4, 3.5), (1.4, 13.0, 2.0),
+    )
+    for index, (x, y, height) in enumerate(column_positions):
+        create_box(
+            "collapsed_building_column_{:02d}".format(index),
+            (x, y, height),
+            (0.48, 0.52, height * 1.55),
+            materials["raw"],
+            rotation=(random.uniform(-0.10, 0.10), random.uniform(-0.16, 0.16), random.uniform(-0.06, 0.06)),
+            bevel=0.045,
+            target=structure,
+        )
+        if index in (1, 4):
+            bent_wire(
+                "collapsed_column_rebar_{:02d}".format(index),
+                (
+                    (x - 0.16, y, height * 1.30),
+                    (x + random.uniform(-0.25, 0.25), y - 0.16, height * 1.72),
+                    (x + random.uniform(-0.42, 0.42), y - 0.25, height * 1.55),
+                ),
+                0.030,
+                materials["metal"],
+                detail,
+            )
+
+    # Broken front facade pieces make the remaining building legible without
+    # forming a solid wall that hides the rescue activity.
+    for index, (x, z, width, height, yaw) in enumerate(
+        (
+            (-9.0, 2.45, 5.3, 2.2, -0.06),
+            (-1.6, 4.45, 4.4, 1.75, 0.12),
+            (-8.0, 6.60, 4.8, 1.55, -0.14),
+        )
+    ):
+        wall = create_broken_wall(
+            "collapsed_building_facade_{:02d}".format(index),
+            (x, 6.95, z),
+            width,
+            height,
+            0.28,
+            yaw,
+            materials["brick"] if index == 0 else materials["concrete"],
+            materials["raw"],
+            structure,
+        )
+        wall.rotation_euler[0] = random.uniform(-0.16, 0.18)
+        wall.rotation_euler[1] = random.uniform(-0.14, 0.14)
+
+    # Two floors have fallen toward the search area, producing overlap and
+    # strong occlusion instead of a stack of parallel horizontal cards.
+    for index, (x, y, z, width, depth, rotation) in enumerate(
+        (
+            (-8.0, 6.0, 2.35, 7.0, 4.2, (0.38, -0.22, -0.22)),
+            (-0.5, 7.0, 4.35, 5.8, 3.4, (-0.28, 0.26, 0.35)),
+            (-6.2, 8.1, 6.25, 5.0, 3.0, (0.24, 0.18, -0.48)),
+        )
+    ):
+        create_slab(
+            "collapsed_building_displaced_floor_{:02d}".format(index),
+            (x, y, z),
+            width,
+            depth,
+            random.uniform(0.28, 0.42),
+            rotation,
+            materials["raw"],
+            materials["brick"],
+            structure,
+            crack_material=materials["dark"],
+            crack_target=detail,
+        )
+        for bar_index in range(4):
+            start = (x + random.uniform(-width * 0.4, width * 0.4), y + random.uniform(-depth * 0.4, depth * 0.4), z + 0.15)
+            end = (start[0] + random.uniform(-1.2, 1.5), start[1] - random.uniform(0.3, 1.5), start[2] + random.uniform(-0.7, 0.8))
+            cylinder_between("collapsed_floor_rebar", start, end, 0.022, materials["metal"], 8, detail)
+
+
+def build_foreground_occlusion(materials, detail, debris, rubble_prototypes):
+    """Add near-camera structural occluders that frame the rescue operation.
+
+    Aerial disaster photographs rarely expose every person and slab edge.  The
+    foreground is interrupted by broken walls, beams and rubble.  These are
+    deliberately offset to leave a central sightline to the stretcher while
+    hiding lower bodies and platform edges at realistic depths.
+    """
+    create_broken_wall(
+        "foreground_broken_wall_left",
+        (-4.25, -4.45, 0.18),
+        5.8,
+        3.15,
+        0.42,
+        -0.32,
+        materials["raw"],
+        materials["brick"],
+        detail,
+    )
+    create_broken_wall(
+        "foreground_broken_wall_right",
+        (4.25, -4.05, 0.08),
+        3.8,
+        2.55,
+        0.34,
+        0.25,
+        materials["concrete"],
+        materials["raw"],
+        detail,
+    )
+    create_box(
+        "foreground_collapsed_beam_left",
+        (-2.75, -4.15, 3.15),
+        (5.3, 0.58, 0.52),
+        materials["raw"],
+        rotation=(0.32, -0.18, -0.34),
+        bevel=0.055,
+        target=detail,
+    )
+    create_box(
+        "foreground_collapsed_beam_right",
+        (3.15, -3.45, 2.45),
+        (3.9, 0.46, 0.38),
+        materials["wood"],
+        rotation=(-0.20, 0.24, 0.46),
+        bevel=0.035,
+        target=detail,
+    )
+    # Rebar is bent around the occluder edges rather than drawn as isolated
+    # decorative lines, giving the foreground a plausible fracture origin.
+    for index, x in enumerate((-5.4, -4.45, 4.0, 4.75)):
+        bent_wire(
+            "foreground_exposed_rebar_{:02d}".format(index),
+            (
+                (x, -4.55, 1.25 + random.uniform(-0.15, 0.2)),
+                (x + random.uniform(-0.3, 0.25), -4.30, 2.25 + random.uniform(-0.18, 0.2)),
+                (x + random.uniform(-0.55, 0.42), -4.02, 1.78 + random.uniform(-0.18, 0.18)),
+            ),
+            0.035,
+            materials["metal"],
+            detail,
+        )
+    if rubble_prototypes:
+        for index, (x, y, size, z) in enumerate(
+            (
+                (-6.0, -2.75, 1.18, 0.54),
+                (-4.9, -2.95, 0.82, 0.38),
+                (4.9, -2.65, 1.12, 0.48),
+                (5.8, -3.10, 0.72, 0.28),
+                (0.0, -3.35, 0.68, 0.24),
+            )
+        ):
+            proto = rubble_prototypes[index % len(rubble_prototypes)]
+            instance(
+                proto,
+                "foreground_occluding_rubble_{:02d}".format(index),
+                (x, y, z),
+                (size, size * random.uniform(0.72, 1.18), size * random.uniform(0.62, 1.10)),
+                (random.uniform(-0.7, 0.7), random.uniform(-0.7, 0.7), random.random() * math.tau),
+                debris,
+            )
     instance(
         crate,
         "rescue_crate_partially_buried",
@@ -1428,13 +1620,13 @@ def build_rescue_equipment(materials, detail, prototypes_collection):
 def setup_camera(scene):
     # Keep the nadir-oblique UAV look, but use a tighter field of view so the
     # rescue operation and the collapsed structure occupy useful image area.
-    bpy.ops.object.camera_add(location=(3.0, -31.0, 43.0))
+    bpy.ops.object.camera_add(location=(3.0, -31.0, 36.0))
     camera = bpy.context.object
     camera.name = "uav_oblique_nadir_camera"
     camera.data.lens = 58.0
     camera.data.sensor_width = 36.0
     camera.data.dof.use_dof = False
-    target = Vector((0.0, 2.0, 1.5))
+    target = Vector((0.0, 2.0, 1.8))
     camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
     scene.camera = camera
     return camera
@@ -1612,8 +1804,15 @@ def build_scene(args):
         structure,
         detail,
     )
+    build_collapsed_building_shell(materials, structure, detail)
     build_rescue_group(materials, people, detail)
     build_rescue_equipment(materials, detail, prototypes_collection)
+    build_foreground_occlusion(
+        materials,
+        detail,
+        debris,
+        [value for value in (rock, concrete_rock) + tuple(scanned_stones) + tuple(scanned_rocks) if value],
+    )
 
     barrier_material = pbr_material("barrier_scan_material", "concrete_road_barrier", 1.0, False)
     barrier = import_fbx_prototype("concrete_road_barrier", barrier_material, prototypes_collection)
