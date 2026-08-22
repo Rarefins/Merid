@@ -1168,8 +1168,8 @@ def build_rescue_group(materials, people, detail):
     create_slab(
         "central_access_slab",
         (0.0, 0.8, platform_z - 0.22),
-        9.2,
-        6.2,
+        8.0,
+        5.4,
         0.42,
         (0.02, -0.025, -0.05),
         materials["concrete"],
@@ -1179,13 +1179,13 @@ def build_rescue_group(materials, people, detail):
     # Break the near edge into a real collapse boundary.  The UAV camera sees
     # this edge prominently; exposed reinforcement and voids stop the slab
     # reading as a clean presentation platform.
-    front_edge_y = 0.8 - 3.1
+    front_edge_y = 0.8 - 2.7
     for chip_index, (chip_x, chip_y, chip_z, chip_size, chip_rotation) in enumerate(
         (
-            (-3.55, front_edge_y - 0.02, platform_z - 0.11, (0.74, 0.34, 0.23), -0.28),
-            (-2.25, front_edge_y + 0.04, platform_z - 0.15, (0.48, 0.28, 0.30), 0.18),
-            (2.10, front_edge_y - 0.03, platform_z - 0.13, (0.62, 0.30, 0.25), -0.08),
-            (3.42, front_edge_y + 0.06, platform_z - 0.18, (0.42, 0.25, 0.34), 0.31),
+            (-3.28, front_edge_y - 0.02, platform_z - 0.11, (1.20, 0.52, 0.28), -0.28),
+            (-2.05, front_edge_y + 0.04, platform_z - 0.15, (0.72, 0.42, 0.34), 0.18),
+            (1.92, front_edge_y - 0.03, platform_z - 0.13, (1.05, 0.48, 0.30), -0.08),
+            (3.08, front_edge_y + 0.06, platform_z - 0.18, (0.70, 0.38, 0.38), 0.31),
         )
     ):
         create_box(
@@ -1206,6 +1206,36 @@ def build_rescue_group(materials, people, detail):
                 (x + random.uniform(-0.34, 0.34), front_edge_y - 0.18, platform_z - 0.17),
             ),
             0.026,
+            materials["metal"],
+            detail,
+        )
+    # Larger displaced pieces overlap the slab perimeter and the rubble field.
+    # Their projected silhouettes remain readable in the full UAV frame.
+    for boundary_index, (location, dimensions, rotation, material) in enumerate(
+        (
+            ((-3.82, -0.76, platform_z + 0.22), (1.55, 0.86, 0.42), (0.18, -0.20, -0.42), materials["raw"]),
+            ((-3.46, 3.24, platform_z + 0.18), (1.28, 0.70, 0.35), (-0.12, 0.16, 0.30), materials["brick"]),
+            ((3.66, -0.54, platform_z + 0.24), (1.35, 0.78, 0.46), (-0.16, 0.14, 0.26), materials["raw"]),
+            ((3.48, 3.10, platform_z + 0.16), (1.12, 0.64, 0.34), (0.10, -0.18, -0.18), materials["brick"]),
+        )
+    ):
+        create_box(
+            "rescue_boundary_displaced_chunk_{:02d}".format(boundary_index),
+            location,
+            dimensions,
+            material,
+            rotation=rotation,
+            bevel=0.045,
+            target=detail,
+        )
+        bent_wire(
+            "rescue_boundary_rebar_{:02d}".format(boundary_index),
+            (
+                (location[0] - dimensions[0] * 0.25, location[1], location[2] + dimensions[2] * 0.35),
+                (location[0], location[1] - 0.18, location[2] + dimensions[2] * 0.62),
+                (location[0] + dimensions[0] * 0.36, location[1] - 0.06, location[2] + dimensions[2] * 0.48),
+            ),
+            0.032,
             materials["metal"],
             detail,
         )
