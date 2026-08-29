@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import struct
 import sys
 from collections import Counter
 from pathlib import Path
@@ -31,6 +32,13 @@ def add_issue(issues, level: str, sample_id: str, message: str) -> None:
 def load_png(path: Path) -> np.ndarray:
     with Image.open(path) as image:
         return np.array(image)
+
+
+def read_png_ihdr(path: Path):
+    data = path.read_bytes()
+    if data[:8] != b'\x89PNG\r\n\x1a\n' or data[12:16] != b'IHDR':
+        raise ValueError('invalid PNG signature or IHDR chunk')
+    return struct.unpack('>IIBBBBB', data[16:29])
 
 
 def validate_label(path: Path, expected_count: int, sample_id: str, issues) -> int:
@@ -124,8 +132,17 @@ def validate_sample(root: Path, metadata_path: Path, issues, stats) -> None:
         add_issue(issues, "error", sample_id, "negative depth")
     if float(np.min(arrays["radiance"])) < 0:
         add_issue(issues, "error", sample_id, "negative radiance")
-    if thermal_dn.dtype != np.uint16:
-        add_issue(issues, "error", sample_id, f"thermal DN dtype is {thermal_dn.dtype}, expected uint16")
+    try:
+        _, _, bit_depth, color_type, _, _, _ = read_png_ihdr(paths["thermal_dn"])
+        if bit_depth != 16 or color_type != 0:
+            add_issue(issues, "error", sample_id, f"thermal DN PNG is {bit_depth}-bit color type {color_type}, expected 16-bit grayscale")
+    except (OSError, ValueError, struct.error) as error:
+        add_issue(issues, "error", sample_id, f"invalid thermal DN PNG: {error}")
+    adc_max = int(metadata.get("sensor", {}).get("adc_max", (1 << 16) - 1))
+    if adc_max < 0:
+        add_issue(issues, "error", sample_id, f"invalid sensor adc_max={adc_max}")
+    elif thermal_dn.size and (int(np.min(thermal_dn)) < 0 or int(np.max(thermal_dn)) > adc_max):
+        add_issue(issues, "error", sample_id, f"thermal DN values outside [0, {adc_max}]")
     if not np.array_equal(person_mask > 0, instance_mask > 0):
         add_issue(issues, "error", sample_id, "binary person mask and instance mask disagree")
 

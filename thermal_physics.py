@@ -82,7 +82,10 @@ def band_radiance(
 
     expanded_t = np.expand_dims(temperature, axis=-1)
     spectral = planck_spectral_radiance(wavelengths, expanded_t)
-    return np.trapezoid(spectral * response, wavelengths, axis=-1)
+    integrate = getattr(np, 'trapezoid', None)
+    if integrate is None:
+        integrate = np.trapz
+    return integrate(spectral * response, wavelengths, axis=-1)
 
 
 class BlackbodyBandLUT:

@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from dataset_io import write_grayscale_png
+from validate_outputs import read_png_ihdr
 from thermal_physics import (
     Bandpass,
     BlackbodyBandLUT,
@@ -103,6 +104,10 @@ class SensorTests(unittest.TestCase):
                 write_grayscale_png(path, expected)
                 actual = np.array(Image.open(path))
                 np.testing.assert_array_equal(actual, expected)
+                width, height, bit_depth, color_type, _, _, _ = read_png_ihdr(path)
+                self.assertEqual((width, height), (expected.shape[1], expected.shape[0]))
+                self.assertEqual(color_type, 0)
+                self.assertEqual(bit_depth, 8 if expected.dtype == np.uint8 else 16)
 
 
 if __name__ == "__main__":
