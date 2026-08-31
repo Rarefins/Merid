@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "current_stage": "iteration_10_building_assets_fixed",
+  "remote_blend": "/root/autodl-tmp/thermal_sim/output_iteration_10_building_assets_fixed/earthquake_rgb_iteration_10_building_assets_fixed_2k.blend",
+  "local_cached_blend": null,
+  "forbidden_parent_blends": [
+    "mcp_realtime_iteration_07_buildings_mountains.blend",
+    "earthquake_rgb_iteration_07_2k_pbr.blend",
+    "earthquake_rgb_iteration_08_humans_2k.blend",
+    "earthquake_rgb_iteration_09_heads_2k.blend"
+  ],
+  "required_inherited_elements": [
+    "MakeHuman victim meshes",
+    "MakeHuman rescue meshes",
+    "human head fix",
+    "burial occluders",
+    "CC0 tree and environmental context",
+    "collapsed structural collections",
+    "iteration 15 architectural asset instances",
+    "directional sun light",
+    "thermal and annotation metadata"
+  ],
+  "victim_visibility_fraction": {
+    "minimum": 0.30,
+    "maximum": 0.50,
+    "equivalent_occlusion": "50-70%"
+  },
+  "rescuer_policy": {
+    "must_remain_annotated": true,
+    "may_be_partially_occluded": true,
+    "must_not_be_replaced_by_primitives": true
+  },
+  "preview_policy": {
+    "local_workbench_is_geometry_only": true,
+    "workbench_must_not_be_used_to_judge_shadows_or_materials": true,
+    "formal_render_engine": "CYCLES",
+    "formal_render_device": "RTX 4090 D"
+  }
+}
