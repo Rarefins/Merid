@@ -29,10 +29,10 @@ random.seed(29293)
 # Negative y is the camera-facing foreground in the inherited aerial camera.
 # The heads sit toward negative y after the prone 90-degree rotation.
 VICTIM_PLACEMENTS = (
-    ((-7.2, -4.5, 0.70), math.radians(-10.0)),
-    ((-2.3, -4.2, 0.72), math.radians(18.0)),
-    ((3.2, -4.0, 0.74), math.radians(-24.0)),
-    ((8.3, -3.55, 0.80), math.radians(26.0)),
+    ((-3.3, -4.5, 0.90), math.radians(-10.0)),
+    ((-0.7, -4.2, 0.95), math.radians(18.0)),
+    ((3.1, -4.0, 1.00), math.radians(-24.0)),
+    ((7.0, -2.6, 1.00), math.radians(26.0)),
 )
 
 
